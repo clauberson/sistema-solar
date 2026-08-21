@@ -330,6 +330,8 @@ let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
 let lastBeltEpochMs = Number.NaN;
 let jplRequestController = null;
+let jplRequestContext = null;
+let jplError = null;
 
 function exactOverrideFor(key) {
   const override = exactOverrides.get(key);
@@ -584,15 +586,16 @@ function syncDateInput() {
 }
 
 function setSimulationDate(date, { forceOrbits = true } = {}) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return;
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
   const year = date.getFullYear();
-  if (year < 1600 || year > 2500) return;
+  if (year < 1600 || year > 2500) return false;
   simDate = date;
   updateBodies();
   updateOrbitLines(forceOrbits);
   updateAsteroidBelt(true);
   if (focusedBody) positionCameraAtFocus({ preserveOffset: true });
   updateTimeUi(true);
+  return true;
 }
 
 function stepDays(days) {
@@ -601,7 +604,10 @@ function stepDays(days) {
 
 function stepYears(years) {
   const d = new Date(simDate);
-  d.setFullYear(d.getFullYear() + years);
+  const targetYear = d.getFullYear() + years;
+  const month = d.getMonth();
+  const day = Math.min(d.getDate(), new Date(targetYear, month + 1, 0).getDate());
+  d.setFullYear(targetYear, month, day);
   setSimulationDate(d);
 }
 
@@ -681,6 +687,13 @@ function updateSelectedInfo() {
 }
 
 function updateJplUi() {
+  if (jplRequestContext) {
+    jplSyncButton.disabled = true;
+    jplStatus.dataset.state = 'loading';
+    jplStatus.textContent = 'Consultando JPL…';
+    jplText.textContent = `Obtendo vetor de ${jplRequestContext.body.name} para ${jplRequestContext.date.toISOString()}…`;
+    return;
+  }
   if (!focusedBody?.horizonsTarget) {
     jplSyncButton.disabled = true;
     jplStatus.dataset.state = 'idle';
@@ -694,6 +707,10 @@ function updateJplUi() {
     jplStatus.dataset.state = 'ok';
     jplStatus.textContent = 'JPL sincronizado';
     jplText.textContent = `${exact.source} · API ${exact.apiVersion} · ${new Date(exact.dateMs).toISOString()}`;
+  } else if (jplError?.bodyKey === focusedBody.key && Math.abs(simDate.getTime() - jplError.dateMs) <= JPL_EXACT_WINDOW_MS) {
+    jplStatus.dataset.state = 'error';
+    jplStatus.textContent = 'JPL indisponível';
+    jplText.textContent = `${jplError.message} O simulador continua usando o modelo local.`;
   } else {
     jplStatus.dataset.state = 'idle';
     jplStatus.textContent = 'Fallback local';
@@ -796,6 +813,8 @@ function setMode(nextMode) {
   });
   scene.fog.density = scientific ? 0.00075 : 0.0065;
   controls.maxDistance = scientific ? 1000 : 240;
+  camera.far = scientific ? 6000 : 1600;
+  camera.updateProjectionMatrix();
   scaleText.textContent = scientific ? '1 UA = 5 unidades 3D · grade = 1 UA' : 'Distância radial comprimida logaritmicamente';
   modeNote.textContent = scientific
     ? 'Posições heliocêntricas eclípticas J2000. Luas usam separação local ampliada e ordenada para permanecerem visíveis.'
@@ -822,46 +841,52 @@ function storeExact(body, payload, date) {
 }
 
 async function syncSelectedWithJpl() {
-  if (!focusedBody?.horizonsTarget || jplSyncButton.disabled) return;
-
-  running = false;
-  pauseButton.textContent = 'Continuar';
-  jplRequestController?.abort();
-  jplRequestController = new AbortController();
-  jplSyncButton.disabled = true;
-  jplStatus.dataset.state = 'loading';
-  jplStatus.textContent = 'Consultando JPL…';
-  jplText.textContent = `Obtendo vetor de ${focusedBody.name} para ${simDate.toISOString()}…`;
+  if (!focusedBody?.horizonsTarget || jplRequestController) return;
 
   const bodyAtRequest = focusedBody;
   const dateAtRequest = new Date(simDate);
+  const wasRunning = running;
+  running = false;
+  pauseButton.textContent = 'Continuar';
+  const requestController = new AbortController();
+  jplRequestController = requestController;
+  jplRequestContext = { body: bodyAtRequest, date: dateAtRequest };
+  jplError = null;
+  updateJplUi();
+
+  let succeeded = false;
   try {
     if (bodyAtRequest.parent) {
       const parentBody = bodyByKey.get(bodyAtRequest.parent);
       if (parentBody?.horizonsTarget) {
-        const parentPayload = await fetchHorizonsVector(parentBody.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+        const parentPayload = await fetchHorizonsVector(parentBody.horizonsTarget, dateAtRequest, { signal: requestController.signal });
         storeExact(parentBody, parentPayload, dateAtRequest);
       }
     }
 
-    const payload = await fetchHorizonsVector(bodyAtRequest.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+    const payload = await fetchHorizonsVector(bodyAtRequest.horizonsTarget, dateAtRequest, { signal: requestController.signal });
     storeExact(bodyAtRequest, payload, dateAtRequest);
+    succeeded = true;
 
     if (Math.abs(simDate.getTime() - dateAtRequest.getTime()) <= JPL_EXACT_WINDOW_MS) {
       updateBodies();
-      positionCameraAtFocus({ preserveOffset: true });
+      if (focusedBody === bodyAtRequest) positionCameraAtFocus({ preserveOffset: true });
       updateSelectedInfo();
     }
-    jplStatus.dataset.state = 'ok';
-    jplStatus.textContent = 'JPL sincronizado';
-    jplText.textContent = `${payload.source} · API ${payload.apiVersion} · vetor em ${payload.referencePlane}`;
   } catch (error) {
-    if (error.name === 'AbortError') return;
-    jplStatus.dataset.state = 'error';
-    jplStatus.textContent = 'JPL indisponível';
-    jplText.textContent = `${error.message} O simulador continua usando o modelo local.`;
+    if (error.name !== 'AbortError' && jplRequestController === requestController) {
+      jplError = { bodyKey: bodyAtRequest.key, dateMs: dateAtRequest.getTime(), message: error.message };
+    }
   } finally {
-    jplSyncButton.disabled = !focusedBody?.horizonsTarget;
+    if (jplRequestController === requestController) {
+      jplRequestController = null;
+      jplRequestContext = null;
+      if (!succeeded && wasRunning) {
+        running = true;
+        pauseButton.textContent = 'Pausar';
+      }
+      updateJplUi();
+    }
   }
 }
 
@@ -917,10 +942,12 @@ travelButton.addEventListener('click', travelToSelectedEvent);
 jplSyncButton.addEventListener('click', syncSelectedWithJpl);
 
 dateInput.addEventListener('change', () => {
-  if (!dateInput.value) return syncDateInput();
+  if (!dateInput.value) {
+    dateInput.value = toDateInputValue(simDate);
+    return;
+  }
   const parsed = new Date(dateInput.value);
-  if (Number.isNaN(parsed.getTime())) return syncDateInput();
-  setSimulationDate(parsed);
+  if (!setSimulationDate(parsed)) dateInput.value = toDateInputValue(simDate);
 });
 gridToggle.addEventListener('change', () => {
   if (mode === 'scientific') return;
