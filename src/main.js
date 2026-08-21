@@ -9,6 +9,7 @@ import './style.css';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
+
 const sceneHost = $('#scene');
 const app = $('#app');
 const pauseButton = $('#pauseButton');
@@ -48,15 +49,15 @@ const modeButtons = $$('[data-mode]');
 const stepButtons = $$('[data-step-days], [data-step-years]');
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEG = Math.PI / 180;
 const SCI_AU_SCALE = 5;
 const VISUAL_GRID_SIZE = 156;
 const SCI_GRID_SIZE = 320;
 const MAX_WELLS = 9;
 const ORBIT_REFRESH_MS = 2 * 365.25 * MS_PER_DAY;
 const JPL_EXACT_WINDOW_MS = 90_000;
-const SATELLITE_BOOST_VISUAL = 18;
-const SATELLITE_BOOST_SCI = 24;
+const SATELLITE_SCI_LOG_SCALE = 0.55;
+const SATELLITE_VISUAL_LOG_SCALE = 1.25;
+const MAX_CONTINUOUS_DAYS_PER_SECOND = 120;
 const visualDistance = (au) => 8 + 11 * Math.log2(1 + Math.max(au, 0));
 
 const scene = new THREE.Scene();
@@ -91,6 +92,7 @@ scene.add(sunLight);
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
+const focusDelta = new THREE.Vector3();
 const pickable = [];
 const bodyByName = new Map();
 const bodyByKey = new Map();
@@ -229,7 +231,9 @@ function createPrimaryBody(body) {
   const isSun = body.key === 'sun';
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(1, isSun ? 48 : 32, isSun ? 28 : 20),
-    isSun ? new THREE.MeshBasicMaterial({ color: body.color }) : new THREE.MeshStandardMaterial({ color: body.color, roughness: 0.82, metalness: 0.02 })
+    isSun
+      ? new THREE.MeshBasicMaterial({ color: body.color })
+      : new THREE.MeshStandardMaterial({ color: body.color, roughness: 0.82, metalness: 0.02 })
   );
   scene.add(mesh);
 
@@ -268,9 +272,7 @@ function createComet(comet) {
   const group = new THREE.Group();
   const nucleus = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10), new THREE.MeshBasicMaterial({ color: comet.color }));
   group.add(nucleus);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.7, 7, 18, 1, true), new THREE.MeshBasicMaterial({ color: comet.color, transparent: true, opacity: 0.20, side: THREE.DoubleSide, depthWrite: false }));
-  tail.rotation.z = -Math.PI / 2;
-  tail.position.x = 3.4;
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.65, 6, 18, 1, true), new THREE.MeshBasicMaterial({ color: comet.color, transparent: true, opacity: 0.20, side: THREE.DoubleSide, depthWrite: false }));
   group.add(tail);
   scene.add(group);
   comet.group = group;
@@ -297,8 +299,9 @@ let mode = 'visual';
 let simDate = new Date();
 let running = !prefersReducedMotion;
 let direction = 1;
-let daysPerSecond = 40;
+let daysPerSecond = 8;
 let focusedBody = null;
+let lastFocusPosition = null;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -352,7 +355,9 @@ function computePrimaryPositions() {
   for (const body of BODIES) {
     const exact = exactOverrideFor(body.key);
     if (body.key === 'sun') {
-      body.positionData = exact?.vector ? { ...exact.vector, distanceKm: exact.vector.distanceAu * AU_KM, source: 'jpl', exact } : { x: 0, y: 0, z: 0, distanceAu: 0, distanceKm: 0, source: 'origin' };
+      body.positionData = exact?.vector
+        ? { ...exact.vector, distanceKm: exact.vector.distanceAu * AU_KM, source: 'jpl', exact }
+        : { x: 0, y: 0, z: 0, distanceAu: 0, distanceKm: 0, source: 'origin' };
     } else if (exact) {
       body.positionData = { ...exact.vector, distanceKm: exact.vector.distanceAu * AU_KM, source: 'jpl', exact };
     } else {
@@ -405,12 +410,23 @@ function updatePrimaryMeshes(deltaSeconds = 0) {
     const radius = primaryRadius(body);
     body.mesh.scale.setScalar(radius);
     body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
-    let p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
+    const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
     if (mode === 'visual') p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
     body.mesh.position.copy(p);
-    if (body.rotationHours && deltaSeconds > 0) body.mesh.rotation.y += Math.sign(body.rotationHours) * deltaSeconds * (2.5 / Math.sqrt(Math.abs(body.rotationHours)));
+    if (body.rotationHours && deltaSeconds > 0) {
+      body.mesh.rotation.y += Math.sign(body.rotationHours) * deltaSeconds * (2.5 / Math.sqrt(Math.abs(body.rotationHours)));
+    }
+    body.label.visible = labelToggle.checked;
   }
   sunLight.position.copy(bodyByKey.get('sun').mesh.position);
+}
+
+function satelliteDisplayDistance(sat, parent) {
+  const parentRadius = primaryRadius(parent);
+  const moonRadius = satelliteRadius(sat);
+  const clearance = mode === 'scientific' ? 0.18 : 0.38;
+  const logScale = mode === 'scientific' ? SATELLITE_SCI_LOG_SCALE : SATELLITE_VISUAL_LOG_SCALE;
+  return parentRadius + moonRadius + clearance + Math.log1p(sat.distanceKm / 200_000) * logScale;
 }
 
 function satelliteScenePosition(sat) {
@@ -418,14 +434,25 @@ function satelliteScenePosition(sat) {
   const parentScene = parent.mesh.position.clone();
   let actualOffset;
   if (sat.positionData.source === 'jpl') {
-    actualOffset = { x: sat.positionData.x - parent.positionData.x, y: sat.positionData.y - parent.positionData.y, z: sat.positionData.z - parent.positionData.z };
-  } else actualOffset = sat.positionData.parentOffset;
+    actualOffset = {
+      x: sat.positionData.x - parent.positionData.x,
+      y: sat.positionData.y - parent.positionData.y,
+      z: sat.positionData.z - parent.positionData.z
+    };
+  } else {
+    actualOffset = sat.positionData.parentOffset;
+  }
 
-  const boost = mode === 'scientific' ? SATELLITE_BOOST_SCI : SATELLITE_BOOST_VISUAL;
   const local = new THREE.Vector3(actualOffset.x, actualOffset.z, actualOffset.y);
-  if (mode === 'scientific') local.multiplyScalar(SCI_AU_SCALE * boost);
-  else local.multiplyScalar(650 * boost);
+  if (local.lengthSq() < 1e-16) local.set(1, 0, 0);
+  local.normalize().multiplyScalar(satelliteDisplayDistance(sat, parent));
   return parentScene.add(local);
+}
+
+function shouldShowSatelliteLabel(sat) {
+  return labelToggle.checked
+    && moonToggle.checked
+    && (focusedBody?.key === sat.key || focusedBody?.key === sat.parent);
 }
 
 function updateSatelliteMeshes() {
@@ -435,11 +462,12 @@ function updateSatelliteMeshes() {
     sat.label.position.set(0, 1.5, 0);
     sat.mesh.position.copy(satelliteScenePosition(sat));
     sat.mesh.visible = moonToggle.checked;
-    sat.label.visible = moonToggle.checked && labelToggle.checked;
+    sat.label.visible = shouldShowSatelliteLabel(sat);
   }
 }
 
 function updateCometMeshes() {
+  const sunPosition = bodyByKey.get('sun').mesh.position;
   for (const comet of COMETS) {
     const p = scenePosition(comet.positionData);
     if (mode === 'visual') p.y += centralSurfaceHeight(p.x, p.z) + 0.25;
@@ -450,8 +478,9 @@ function updateCometMeshes() {
     comet.mesh.scale.setScalar(mode === 'scientific' ? 0.16 : comet.radiusVisual);
     comet.label.position.set(0, 1.6, 0);
 
-    const away = p.clone().sub(bodyByKey.get('sun').mesh.position).normalize();
-    comet.tail.quaternion.setFromUnitVectors(new THREE.Vector3(-1, 0, 0), away);
+    const away = p.clone().sub(sunPosition).normalize();
+    comet.tail.position.copy(away).multiplyScalar(3.2);
+    comet.tail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), away);
     const heliocentric = Math.max(comet.positionData.distanceAu, 0.2);
     const tailScale = Math.max(0.6, Math.min(2.6, 2.2 / Math.sqrt(heliocentric)));
     comet.tail.scale.setScalar(tailScale);
@@ -504,14 +533,15 @@ function updateAsteroidBelt(force = false) {
 
 function sliderToDaysPerSecond(value) {
   const min = Math.log(0.25);
-  const max = Math.log(3650);
+  const max = Math.log(MAX_CONTINUOUS_DAYS_PER_SECOND);
   return Math.exp(min + (max - min) * (value / 100));
 }
+
 function formatSpeed(value) {
   if (value < 1) return `${value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} dia/s`;
-  if (value < 1000) return `${Math.round(value).toLocaleString('pt-BR')} dias/s`;
-  return `${(value / 365.25).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} anos/s`;
+  return `${Math.round(value).toLocaleString('pt-BR')} dias/s`;
 }
+
 function setSpeedFromSlider() {
   daysPerSecond = sliderToDaysPerSecond(Number(speedRange.value));
   speedValue.textContent = formatSpeed(daysPerSecond);
@@ -522,9 +552,11 @@ function toDateInputValue(date) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
 function syncDateInput() {
   if (document.activeElement !== dateInput) dateInput.value = toDateInputValue(simDate);
 }
+
 function setSimulationDate(date, { forceOrbits = true } = {}) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return;
   const year = date.getFullYear();
@@ -533,17 +565,24 @@ function setSimulationDate(date, { forceOrbits = true } = {}) {
   updateBodies();
   updateOrbitLines(forceOrbits);
   updateAsteroidBelt(true);
+  if (focusedBody) positionCameraAtFocus({ preserveOffset: true });
   updateTimeUi(true);
 }
-function stepDays(days) { setSimulationDate(new Date(simDate.getTime() + days * MS_PER_DAY)); }
+
+function stepDays(days) {
+  setSimulationDate(new Date(simDate.getTime() + days * MS_PER_DAY));
+}
+
 function stepYears(years) {
   const d = new Date(simDate);
   d.setFullYear(d.getFullYear() + years);
   setSimulationDate(d);
 }
+
 function formatCoordinate(value) {
   return `${value >= 0 ? '+' : '−'}${Math.abs(value).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
 }
+
 function positionSource(record) {
   if (record.positionData?.source === 'jpl') return `NASA/JPL Horizons v${record.positionData.exact.apiVersion}`;
   if (record.kind === 'planet') return accuracyForDate(simDate).label;
@@ -583,7 +622,13 @@ function updateSelectedInfo() {
   const color = body.color ?? 0xb266ff;
   infoDot.style.background = `#${color.toString(16).padStart(6, '0')}`;
   infoTitle.textContent = body.name;
-  infoKicker.textContent = body.parent ? `Satélite de ${bodyByKey.get(body.parent)?.name ?? body.parent}` : body.kind === 'comet' ? 'Cometa' : body.kind === 'star' ? 'Estrela' : 'Dados heliocêntricos';
+  infoKicker.textContent = body.parent
+    ? `Satélite de ${bodyByKey.get(body.parent)?.name ?? body.parent}`
+    : body.kind === 'comet'
+      ? 'Cometa'
+      : body.kind === 'star'
+        ? 'Estrela'
+        : 'Dados heliocêntricos';
 
   const p = body.positionData;
   if (!p) return;
@@ -597,10 +642,15 @@ function updateSelectedInfo() {
 
   infoDistance.textContent = `${p.distanceAu.toLocaleString('pt-BR', { minimumFractionDigits: 5, maximumFractionDigits: 5 })} UA · ${(p.distanceKm / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} milhões km`;
   infoXYZ.textContent = `X ${formatCoordinate(p.x)} · Y ${formatCoordinate(p.y)} · Z ${formatCoordinate(p.z)} UA`;
-  if (body.parent) infoOrbit.textContent = `Distância média ao planeta: ${body.distanceKm.toLocaleString('pt-BR')} km · período ${body.periodDays.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} d`;
-  else if (body.kind === 'comet') infoOrbit.textContent = `a ≈ ${body.a.toLocaleString('pt-BR')} UA · e ≈ ${body.e.toLocaleString('pt-BR', { maximumFractionDigits: 5 })} · i ≈ ${body.i.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}°`;
-  else if (p.elements) infoOrbit.textContent = `a ${p.elements.a.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} UA · e ${p.elements.e.toLocaleString('pt-BR', { maximumFractionDigits: 5 })} · i ${p.elements.I.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}°`;
-  else infoOrbit.textContent = body.kind || 'corpo celeste';
+  if (body.parent) {
+    infoOrbit.textContent = `Distância média ao planeta: ${body.distanceKm.toLocaleString('pt-BR')} km · período ${body.periodDays.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} d`;
+  } else if (body.kind === 'comet') {
+    infoOrbit.textContent = `a ≈ ${body.a.toLocaleString('pt-BR')} UA · e ≈ ${body.e.toLocaleString('pt-BR', { maximumFractionDigits: 5 })} · i ≈ ${body.i.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}°`;
+  } else if (p.elements) {
+    infoOrbit.textContent = `a ${p.elements.a.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} UA · e ${p.elements.e.toLocaleString('pt-BR', { maximumFractionDigits: 5 })} · i ${p.elements.I.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}°`;
+  } else {
+    infoOrbit.textContent = body.kind || 'corpo celeste';
+  }
   infoAccuracy.textContent = positionSource(body);
 }
 
@@ -625,22 +675,82 @@ function updateJplUi() {
   }
 }
 
+function focusedScenePosition(body = focusedBody) {
+  if (!body?.mesh || body.mesh.visible === false) return null;
+  return body.kind === 'comet' ? body.group.position : body.mesh.position;
+}
+
+function setOverviewCamera() {
+  lastFocusPosition = null;
+  if (mode === 'scientific') {
+    camera.position.set(165, 120, 235);
+    controls.target.set(0, 0, 0);
+  } else {
+    camera.position.set(48, 35, 70);
+    controls.target.set(0, -4, 0);
+  }
+  controls.update();
+}
+
+function positionCameraAtFocus({ preserveOffset = false } = {}) {
+  const focusPos = focusedScenePosition();
+  if (!focusPos) return;
+  if (!preserveOffset) {
+    camera.position.copy(focusPos).add(targetCameraOffset);
+  } else {
+    const relative = camera.position.clone().sub(controls.target);
+    camera.position.copy(focusPos).add(relative);
+  }
+  controls.target.copy(focusPos);
+  lastFocusPosition = focusPos.clone();
+  controls.update();
+}
+
 function selectBody(name) {
   if (name === 'Sistema Solar') {
     focusedBody = null;
     focusSelect.value = name;
+    updateSatelliteMeshes();
+    setOverviewCamera();
     updateSelectedInfo();
     updateJplUi();
     return;
   }
+
   const body = bodyByName.get(name);
   if (!body) return;
   focusedBody = body;
   focusSelect.value = name;
+
+  if (body.parent && !moonToggle.checked) moonToggle.checked = true;
+  if (body.kind === 'comet' && !cometToggle.checked) cometToggle.checked = true;
+  updateSatelliteMeshes();
+  updateCometMeshes();
+
   const size = body.parent ? 3.2 : body.kind === 'comet' ? 4.5 : Math.max(primaryRadius(body), 0.5) * 7.5;
   targetCameraOffset.set(size * 0.8, size * 0.58, size);
+  positionCameraAtFocus();
   updateSelectedInfo();
   updateJplUi();
+}
+
+function followFocusedBody() {
+  const focusPos = focusedScenePosition();
+  if (!focusPos) {
+    lastFocusPosition = null;
+    return;
+  }
+
+  if (!lastFocusPosition) {
+    controls.target.copy(focusPos);
+    lastFocusPosition = focusPos.clone();
+    return;
+  }
+
+  focusDelta.copy(focusPos).sub(lastFocusPosition);
+  camera.position.add(focusDelta);
+  controls.target.add(focusDelta);
+  lastFocusPosition.copy(focusPos);
 }
 
 function setMode(nextMode) {
@@ -662,38 +772,58 @@ function setMode(nextMode) {
   controls.maxDistance = scientific ? 1000 : 240;
   scaleText.textContent = scientific ? '1 UA = 5 unidades 3D · grade = 1 UA' : 'Distância radial comprimida logaritmicamente';
   modeNote.textContent = scientific
-    ? `Posições heliocêntricas eclípticas J2000. Luas usam separação local ×${SATELLITE_BOOST_SCI} para permanecerem visíveis.`
-    : 'Visual inspirado no vídeo: distâncias comprimidas + malha gravitacional conceitual.';
-  if (scientific) {
-    camera.position.set(165, 120, 235);
-    controls.target.set(0, 0, 0);
-  } else {
-    camera.position.set(48, 35, 70);
-    controls.target.set(0, -4, 0);
-  }
-  controls.update();
+    ? 'Posições heliocêntricas eclípticas J2000. Luas usam separação local ampliada e ordenada para permanecerem visíveis.'
+    : 'Visual inspirado no vídeo: distâncias solares comprimidas + malha gravitacional conceitual.';
+
   lastOrbitEpochMs = 0;
   updateBodies();
   updateOrbitLines(true);
   updateAsteroidBelt(true);
+  if (focusedBody) positionCameraAtFocus();
+  else setOverviewCamera();
   updateTimeUi(true);
+}
+
+function storeExact(body, payload, date) {
+  exactOverrides.set(body.key, {
+    vector: payload.vector,
+    dateMs: date.getTime(),
+    source: payload.source,
+    apiVersion: payload.apiVersion,
+    referencePlane: payload.referencePlane,
+    cached: payload.cached
+  });
 }
 
 async function syncSelectedWithJpl() {
   if (!focusedBody?.horizonsTarget || jplSyncButton.disabled) return;
+
+  running = false;
+  pauseButton.textContent = 'Continuar';
   jplRequestController?.abort();
   jplRequestController = new AbortController();
   jplSyncButton.disabled = true;
   jplStatus.dataset.state = 'loading';
   jplStatus.textContent = 'Consultando JPL…';
   jplText.textContent = `Obtendo vetor de ${focusedBody.name} para ${simDate.toISOString()}…`;
+
   const bodyAtRequest = focusedBody;
   const dateAtRequest = new Date(simDate);
   try {
+    if (bodyAtRequest.parent) {
+      const parentBody = bodyByKey.get(bodyAtRequest.parent);
+      if (parentBody?.horizonsTarget) {
+        const parentPayload = await fetchHorizonsVector(parentBody.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+        storeExact(parentBody, parentPayload, dateAtRequest);
+      }
+    }
+
     const payload = await fetchHorizonsVector(bodyAtRequest.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
-    exactOverrides.set(bodyAtRequest.key, { vector: payload.vector, dateMs: dateAtRequest.getTime(), source: payload.source, apiVersion: payload.apiVersion, referencePlane: payload.referencePlane, cached: payload.cached });
+    storeExact(bodyAtRequest, payload, dateAtRequest);
+
     if (Math.abs(simDate.getTime() - dateAtRequest.getTime()) <= JPL_EXACT_WINDOW_MS) {
       updateBodies();
+      positionCameraAtFocus({ preserveOffset: true });
       updateSelectedInfo();
     }
     jplStatus.dataset.state = 'ok';
@@ -724,15 +854,25 @@ pauseButton.addEventListener('click', () => {
   running = !running;
   pauseButton.textContent = running ? 'Pausar' : 'Continuar';
 });
-reverseButton.addEventListener('click', () => { direction = -1; running = true; pauseButton.textContent = 'Pausar'; });
-forwardButton.addEventListener('click', () => { direction = 1; running = true; pauseButton.textContent = 'Pausar'; });
+reverseButton.addEventListener('click', () => {
+  direction = -1;
+  running = true;
+  pauseButton.textContent = 'Pausar';
+});
+forwardButton.addEventListener('click', () => {
+  direction = 1;
+  running = true;
+  pauseButton.textContent = 'Pausar';
+});
 nowButton.addEventListener('click', () => setSimulationDate(new Date()));
 topViewButton.addEventListener('click', () => {
   focusedBody = null;
   focusSelect.value = 'Sistema Solar';
+  lastFocusPosition = null;
   camera.position.set(0.01, mode === 'scientific' ? 420 : 112, 0.01);
   controls.target.set(0, mode === 'scientific' ? 0 : -5, 0);
   controls.update();
+  updateSatelliteMeshes();
   updateSelectedInfo();
   updateJplUi();
 });
@@ -763,7 +903,9 @@ gridToggle.addEventListener('change', () => {
 });
 orbitToggle.addEventListener('change', () => planetOrbitLines.forEach((line) => { line.visible = orbitToggle.checked; }));
 labelToggle.addEventListener('change', () => {
-  [...BODIES, ...SATELLITES, ...COMETS].forEach((body) => { if (body.label) body.label.visible = labelToggle.checked && (!body.parent || moonToggle.checked) && (body.kind !== 'comet' || cometToggle.checked); });
+  BODIES.forEach((body) => { body.label.visible = labelToggle.checked; });
+  updateSatelliteMeshes();
+  updateCometMeshes();
 });
 moonToggle.addEventListener('change', updateSatelliteMeshes);
 beltToggle.addEventListener('change', () => { asteroidBelt.visible = beltToggle.checked; });
@@ -801,21 +943,19 @@ function animate() {
   if (running) {
     const next = new Date(simDate.getTime() + delta * daysPerSecond * direction * MS_PER_DAY);
     const year = next.getFullYear();
-    if (year >= 1600 && year <= 2500) simDate = next;
-    else { running = false; pauseButton.textContent = 'Continuar'; }
+    if (year >= 1600 && year <= 2500) {
+      simDate = next;
+    } else {
+      running = false;
+      pauseButton.textContent = 'Continuar';
+    }
   }
 
   updateBodies(delta);
+  followFocusedBody();
   updateOrbitLines();
   updateAsteroidBelt();
   updateTimeUi();
-
-  if (focusedBody?.mesh && focusedBody.mesh.visible !== false) {
-    const focusPos = focusedBody.kind === 'comet' ? focusedBody.group.position : focusedBody.mesh.position;
-    controls.target.lerp(focusPos, 0.075);
-    const desiredCamera = focusPos.clone().add(targetCameraOffset);
-    if (camera.position.distanceTo(desiredCamera) > 0.4) camera.position.lerp(desiredCamera, 0.025);
-  }
 
   controls.update();
   renderer.render(scene, camera);
