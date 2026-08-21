@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#05030a" />
+    <meta
+      name="description"
+      content="Simulação 3D do Sistema Solar com órbitas keplerianas e malha gravitacional em Three.js"
+    />
+    <title>Sistema Solar — Three.js</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="scene" aria-label="Simulação 3D do Sistema Solar"></div>
+
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">SIMULAÇÃO THREE.JS</p>
+          <h1>Sistema Solar</h1>
+          <p class="subtitle">Órbitas keplerianas + visualização conceitual da curvatura gravitacional</p>
+        </div>
+
+        <div class="top-actions">
+          <button id="pauseButton" type="button" class="primary">Pausar</button>
+          <button id="resetButton" type="button">Reiniciar</button>
+          <button id="topViewButton" type="button">Vista superior</button>
+        </div>
+      </header>
+
+      <aside class="control-panel" aria-label="Controles da simulação">
+        <label class="field">
+          <span>Velocidade</span>
+          <strong id="speedValue">40 dias/s</strong>
+          <input id="speedRange" type="range" min="0" max="100" value="55" step="1" />
+        </label>
+
+        <label class="field">
+          <span>Focar em</span>
+          <select id="focusSelect">
+            <option value="Sistema Solar">Sistema Solar</option>
+          </select>
+        </label>
+
+        <div class="switches">
+          <label><input id="gridToggle" type="checkbox" checked /> Malha gravitacional</label>
+          <label><input id="orbitToggle" type="checkbox" checked /> Órbitas</label>
+          <label><input id="labelToggle" type="checkbox" checked /> Nomes</label>
+        </div>
+
+        <div class="sim-time">
+          <span>Tempo simulado</span>
+          <strong id="simTime">+0,0 dias</strong>
+        </div>
+      </aside>
+
+      <section id="infoCard" class="info-card" aria-live="polite">
+        <div class="planet-dot"></div>
+        <div>
+          <span class="info-kicker">Selecione um planeta</span>
+          <strong id="infoTitle">Sistema Solar</strong>
+          <p id="infoText">Clique em um planeta ou use o seletor para acompanhá-lo.</p>
+        </div>
+      </section>
+
+      <div class="legend">
+        <span><i class="legend-grid"></i> malha = representação visual, não escala física da relatividade</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
