@@ -1,1 +1,0 @@
-trigger gravity grid state validation
