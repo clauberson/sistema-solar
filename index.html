@@ -4,33 +4,52 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#05030a" />
-    <meta
-      name="description"
-      content="Simulação 3D do Sistema Solar com órbitas keplerianas e malha gravitacional em Three.js"
-    />
-    <title>Sistema Solar — Three.js</title>
+    <meta name="description" content="Simulador astronômico 3D do Sistema Solar em Three.js com posições planetárias por data e modo científico." />
+    <title>Sistema Solar V2 — Simulador Astronômico</title>
   </head>
   <body>
-    <div id="app">
-      <div id="scene" aria-label="Simulação 3D do Sistema Solar"></div>
+    <div id="app" data-mode="visual">
+      <div id="scene" aria-label="Simulação 3D interativa do Sistema Solar"></div>
 
       <header class="topbar">
-        <div>
-          <p class="eyebrow">SIMULAÇÃO THREE.JS</p>
-          <h1>Sistema Solar</h1>
-          <p class="subtitle">Órbitas keplerianas + visualização conceitual da curvatura gravitacional</p>
+        <div class="brand">
+          <p class="eyebrow">THREE.JS · SIMULADOR ASTRONÔMICO</p>
+          <h1>Sistema Solar <span>V2</span></h1>
+          <p class="subtitle">Posições por data real · J2000 · modo visual e científico</p>
         </div>
 
-        <div class="top-actions">
+        <div class="top-actions" aria-label="Controles de reprodução">
+          <button id="reverseButton" type="button" title="Executar o tempo para trás">◀ Retroceder</button>
           <button id="pauseButton" type="button" class="primary">Pausar</button>
-          <button id="resetButton" type="button">Reiniciar</button>
+          <button id="forwardButton" type="button" title="Executar o tempo para frente">Avançar ▶</button>
+          <button id="nowButton" type="button">Agora</button>
           <button id="topViewButton" type="button">Vista superior</button>
         </div>
       </header>
 
-      <aside class="control-panel" aria-label="Controles da simulação">
+      <aside class="control-panel" aria-label="Controles do simulador">
+        <div class="mode-switch" role="group" aria-label="Modo de visualização">
+          <button type="button" data-mode="visual" aria-pressed="true">Visual do vídeo</button>
+          <button type="button" data-mode="scientific" aria-pressed="false">Científico</button>
+        </div>
+
+        <label class="field date-field">
+          <span>Data e hora local</span>
+          <input id="dateInput" type="datetime-local" min="1000-01-01T00:00" max="3000-12-31T23:59" step="60" />
+          <small id="utcTime">—</small>
+        </label>
+
+        <div class="time-steps" aria-label="Avançar ou retroceder por saltos">
+          <button type="button" data-step-years="-1">−1 ano</button>
+          <button type="button" data-step-days="-30">−30 d</button>
+          <button type="button" data-step-days="-1">−1 d</button>
+          <button type="button" data-step-days="1">+1 d</button>
+          <button type="button" data-step-days="30">+30 d</button>
+          <button type="button" data-step-years="1">+1 ano</button>
+        </div>
+
         <label class="field">
-          <span>Velocidade</span>
+          <span>Velocidade contínua</span>
           <strong id="speedValue">40 dias/s</strong>
           <input id="speedRange" type="range" min="0" max="100" value="55" step="1" />
         </label>
@@ -48,23 +67,38 @@
           <label><input id="labelToggle" type="checkbox" checked /> Nomes</label>
         </div>
 
-        <div class="sim-time">
-          <span>Tempo simulado</span>
-          <strong id="simTime">+0,0 dias</strong>
+        <div class="accuracy-box">
+          <div class="accuracy-row">
+            <span>Modelo orbital</span>
+            <strong id="accuracyBadge" data-level="nominal">JPL 1800–2050</strong>
+          </div>
+          <p id="accuracyText">—</p>
+        </div>
+
+        <div class="scale-box">
+          <span>Escala</span>
+          <strong id="scaleText">Distância radial comprimida logaritmicamente</strong>
+          <p id="modeNote">Visual inspirado no vídeo.</p>
         </div>
       </aside>
 
-      <section id="infoCard" class="info-card" aria-live="polite">
+      <section class="info-card" aria-live="polite">
         <div class="planet-dot"></div>
-        <div>
-          <span class="info-kicker">Selecione um planeta</span>
+        <div class="info-content">
+          <span class="info-kicker">Dados heliocêntricos</span>
           <strong id="infoTitle">Sistema Solar</strong>
-          <p id="infoText">Clique em um planeta ou use o seletor para acompanhá-lo.</p>
+          <dl>
+            <div><dt>Distância</dt><dd id="infoDistance">—</dd></div>
+            <div><dt>Coordenadas</dt><dd id="infoXYZ">—</dd></div>
+            <div><dt>Órbita</dt><dd id="infoOrbit">—</dd></div>
+            <div><dt>Precisão</dt><dd id="infoAccuracy">—</dd></div>
+          </dl>
         </div>
       </section>
 
       <div class="legend">
-        <span><i class="legend-grid"></i> malha = representação visual, não escala física da relatividade</span>
+        <span class="visual-only"><i class="legend-grid"></i> malha = representação conceitual da gravidade, não Relatividade Geral em escala física</span>
+        <span class="scientific-only"><i class="legend-axis"></i> plano = eclíptica J2000 · 1 quadrícula = 1 UA · raios dos planetas ampliados</span>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>
