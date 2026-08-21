@@ -3,6 +3,16 @@ import { J2000_JD, MS_PER_DAY, julianDate } from './astronomy.js';
 const DEG = Math.PI / 180;
 const GAUSSIAN_YEAR_DAYS = 365.2568983;
 
+// Visual depletions around the main Kirkwood resonances with Jupiter.
+// These are not empty zones: a small fraction of particles remains so the
+// rendered belt looks depleted instead of artificially cut into rings.
+export const KIRKWOOD_GAPS = Object.freeze([
+  { resonance: '3:1', centerAu: 2.50, halfWidthAu: 0.040, depletion: 0.90 },
+  { resonance: '5:2', centerAu: 2.82, halfWidthAu: 0.035, depletion: 0.84 },
+  { resonance: '7:3', centerAu: 2.95, halfWidthAu: 0.025, depletion: 0.72 },
+  { resonance: '2:1', centerAu: 3.27, halfWidthAu: 0.045, depletion: 0.90 }
+]);
+
 function normalizeRad(value) {
   return ((value % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
@@ -55,10 +65,22 @@ export function satelliteOffset(satellite, date, kmPerAu = 149_597_870.7) {
 export function createAsteroidSeeds(config) {
   let seed = config.seed;
   const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+  const drawSemimajorAxis = () => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const a = config.minAu + (config.maxAu - config.minAu) * rand();
+      const gap = KIRKWOOD_GAPS.find(({ centerAu, halfWidthAu }) => Math.abs(a - centerAu) <= halfWidthAu);
+      if (!gap || rand() >= gap.depletion) return a;
+    }
+    return config.minAu + (config.maxAu - config.minAu) * rand();
+  };
+
   return Array.from({ length: config.count }, (_, index) => {
-    const a = config.minAu + (config.maxAu - config.minAu) * rand();
-    const e = 0.01 + rand() * 0.17;
-    const i = rand() * config.maxInclinationDeg;
+    const a = drawSemimajorAxis();
+    // Most main-belt objects stay close to the ecliptic and use modest
+    // eccentricities; a long tail still creates natural vertical structure.
+    const e = 0.008 + Math.pow(rand(), 1.65) * 0.16;
+    const i = Math.pow(rand(), 2.35) * config.maxInclinationDeg;
     const node = rand() * 360;
     const argPeri = rand() * 360;
     const mean0 = rand() * Math.PI * 2;
