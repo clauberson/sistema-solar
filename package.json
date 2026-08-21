@@ -1,13 +1,15 @@
 {
-  "name": "sistema-solar-threejs-v2",
+  "name": "sistema-solar-threejs",
   "private": true,
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "node server.mjs",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test src/astronomy.test.js"
+    "start": "NODE_ENV=production node server.mjs",
+    "preview": "npm run build && npm run start",
+    "test": "node --test src/*.test.js",
+    "check": "node --check server.mjs && node --check src/main.js && node --check src/astronomy.js && node --check src/local-ephemeris.js && node --check src/horizons-client.js"
   },
   "dependencies": {
     "three": "^0.179.1"

@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#05030a" />
-    <meta name="description" content="Simulador astronômico 3D do Sistema Solar em Three.js com posições planetárias por data e modo científico." />
-    <title>Sistema Solar V2 — Simulador Astronômico</title>
+    <meta name="description" content="Simulador astronômico 3D em Three.js com JPL Horizons, luas, asteroides, cometas e viagem a eventos históricos." />
+    <title>Sistema Solar V3 — JPL Horizons</title>
   </head>
   <body>
     <div id="app" data-mode="visual">
@@ -13,15 +13,14 @@
 
       <header class="topbar">
         <div class="brand">
-          <p class="eyebrow">THREE.JS · SIMULADOR ASTRONÔMICO</p>
-          <h1>Sistema Solar <span>V2</span></h1>
-          <p class="subtitle">Posições por data real · J2000 · modo visual e científico</p>
+          <p class="eyebrow">THREE.JS · JPL HORIZONS · V3</p>
+          <h1>Sistema Solar <span>V3</span></h1>
+          <p class="subtitle">Planetas · luas · cinturão de asteroides · cometas · viagem no tempo</p>
         </div>
-
         <div class="top-actions" aria-label="Controles de reprodução">
-          <button id="reverseButton" type="button" title="Executar o tempo para trás">◀ Retroceder</button>
+          <button id="reverseButton" type="button">◀ Retroceder</button>
           <button id="pauseButton" type="button" class="primary">Pausar</button>
-          <button id="forwardButton" type="button" title="Executar o tempo para frente">Avançar ▶</button>
+          <button id="forwardButton" type="button">Avançar ▶</button>
           <button id="nowButton" type="button">Agora</button>
           <button id="topViewButton" type="button">Vista superior</button>
         </div>
@@ -35,11 +34,11 @@
 
         <label class="field date-field">
           <span>Data e hora local</span>
-          <input id="dateInput" type="datetime-local" min="1000-01-01T00:00" max="3000-12-31T23:59" step="60" />
+          <input id="dateInput" type="datetime-local" min="1600-01-01T00:00" max="2500-12-31T23:59" step="60" />
           <small id="utcTime">—</small>
         </label>
 
-        <div class="time-steps" aria-label="Avançar ou retroceder por saltos">
+        <div class="time-steps" aria-label="Saltos de tempo">
           <button type="button" data-step-years="-1">−1 ano</button>
           <button type="button" data-step-days="-30">−30 d</button>
           <button type="button" data-step-days="-1">−1 d</button>
@@ -54,30 +53,45 @@
           <input id="speedRange" type="range" min="0" max="100" value="55" step="1" />
         </label>
 
+        <div class="travel-box">
+          <label class="field compact">
+            <span>Viajar para um evento histórico</span>
+            <select id="eventSelect"></select>
+          </label>
+          <button id="travelButton" type="button" class="wide">Viajar para a data</button>
+          <p id="eventNote">Escolha um evento para reconstruir a geometria do Sistema Solar naquela data.</p>
+        </div>
+
         <label class="field">
           <span>Focar em</span>
-          <select id="focusSelect">
-            <option value="Sistema Solar">Sistema Solar</option>
-          </select>
+          <select id="focusSelect"><option value="Sistema Solar">Sistema Solar</option></select>
         </label>
 
-        <div class="switches">
-          <label><input id="gridToggle" type="checkbox" checked /> Malha gravitacional</label>
+        <div class="layer-grid" aria-label="Camadas">
+          <label><input id="gridToggle" type="checkbox" checked /> Malha</label>
           <label><input id="orbitToggle" type="checkbox" checked /> Órbitas</label>
           <label><input id="labelToggle" type="checkbox" checked /> Nomes</label>
+          <label><input id="moonToggle" type="checkbox" checked /> Luas</label>
+          <label><input id="beltToggle" type="checkbox" checked /> Asteroides</label>
+          <label><input id="cometToggle" type="checkbox" checked /> Cometas</label>
+        </div>
+
+        <div class="jpl-box">
+          <div class="jpl-head">
+            <div><span>JPL Horizons</span><strong id="jplStatus" data-state="idle">Fallback local</strong></div>
+            <button id="jplSyncButton" type="button" disabled>Sincronizar selecionado</button>
+          </div>
+          <p id="jplText">Selecione um corpo suportado e sincronize a posição exata para a data atual.</p>
         </div>
 
         <div class="accuracy-box">
-          <div class="accuracy-row">
-            <span>Modelo orbital</span>
-            <strong id="accuracyBadge" data-level="nominal">JPL 1800–2050</strong>
-          </div>
+          <div class="accuracy-row"><span>Modelo planetário local</span><strong id="accuracyBadge" data-level="nominal">JPL 1800–2050</strong></div>
           <p id="accuracyText">—</p>
         </div>
 
         <div class="scale-box">
           <span>Escala</span>
-          <strong id="scaleText">Distância radial comprimida logaritmicamente</strong>
+          <strong id="scaleText">Distância radial comprimida</strong>
           <p id="modeNote">Visual inspirado no vídeo.</p>
         </div>
       </aside>
@@ -85,20 +99,20 @@
       <section class="info-card" aria-live="polite">
         <div class="planet-dot"></div>
         <div class="info-content">
-          <span class="info-kicker">Dados heliocêntricos</span>
+          <span class="info-kicker" id="infoKicker">Dados heliocêntricos</span>
           <strong id="infoTitle">Sistema Solar</strong>
           <dl>
             <div><dt>Distância</dt><dd id="infoDistance">—</dd></div>
             <div><dt>Coordenadas</dt><dd id="infoXYZ">—</dd></div>
-            <div><dt>Órbita</dt><dd id="infoOrbit">—</dd></div>
-            <div><dt>Precisão</dt><dd id="infoAccuracy">—</dd></div>
+            <div><dt>Órbita / tipo</dt><dd id="infoOrbit">—</dd></div>
+            <div><dt>Fonte</dt><dd id="infoAccuracy">—</dd></div>
           </dl>
         </div>
       </section>
 
       <div class="legend">
-        <span class="visual-only"><i class="legend-grid"></i> malha = representação conceitual da gravidade, não Relatividade Geral em escala física</span>
-        <span class="scientific-only"><i class="legend-axis"></i> plano = eclíptica J2000 · 1 quadrícula = 1 UA · raios dos planetas ampliados</span>
+        <span class="visual-only"><i class="legend-grid"></i> malha gravitacional = representação conceitual</span>
+        <span class="scientific-only"><i class="legend-axis"></i> eclíptica J2000 · distâncias solares lineares · luas ampliadas localmente para visibilidade</span>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>
