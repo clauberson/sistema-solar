@@ -37,7 +37,7 @@ function rotateOrbital(xPrime, yPrime, iDeg, nodeDeg, argPeriDeg) {
 
   return {
     x: (cosO * cosW - sinO * sinW * cosI) * xPrime + (-cosO * sinW - sinO * cosW * cosI) * yPrime,
-    y: (sinO * cosW + cosO * sinW * cosI) * xPrime + (-sinO * sinW + cosW * cosI) * yPrime,
+    y: (sinO * cosW + cosO * sinW * cosI) * xPrime + (-sinO * sinW + cosO * cosW * cosI) * yPrime,
     z: (sinW * sinI) * xPrime + (cosW * sinI) * yPrime
   };
 }
