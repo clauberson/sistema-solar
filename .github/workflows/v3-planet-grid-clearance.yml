@@ -1,0 +1,140 @@
+name: V3 planet grid clearance
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch-validate-commit:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Keep planets above their own gravity wells
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path('src/main.js')
+          source = path.read_text(encoding='utf-8')
+
+          old_surface = '''function surfaceHeightAt(x, z) {
+  let h = 0;
+  for (const well of wellUniforms) {
+    const dx = x - well.x;
+    const dz = z - well.y;
+    h -= well.z / Math.sqrt(dx * dx + dz * dz + well.w);
+  }
+  return Math.max(h, -19);
+}
+'''
+          new_surface = '''function surfaceHeightAt(x, z, excludeWellIndex = -1) {
+  let h = 0;
+  for (let i = 0; i < wellUniforms.length; i++) {
+    if (i === excludeWellIndex) continue;
+    const well = wellUniforms[i];
+    const dx = x - well.x;
+    const dz = z - well.y;
+    h -= well.z / Math.sqrt(dx * dx + dz * dz + well.w);
+  }
+  return Math.max(h, -19);
+}
+'''
+
+          old_meshes = '''function updatePrimaryMeshes(deltaSeconds = 0) {
+  updateWells();
+  for (const body of BODIES) {
+    const radius = primaryRadius(body);
+    body.mesh.scale.setScalar(radius);
+    body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
+    const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
+    if (mode === 'visual') p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
+    body.mesh.position.copy(p);
+    if (body.rotationHours && deltaSeconds > 0) {
+      body.mesh.rotation.y += Math.sign(body.rotationHours) * deltaSeconds * (2.5 / Math.sqrt(Math.abs(body.rotationHours)));
+    }
+    body.label.visible = labelToggle.checked;
+  }
+  sunLight.position.copy(bodyByKey.get('sun').mesh.position);
+}
+'''
+          new_meshes = '''function updatePrimaryMeshes(deltaSeconds = 0) {
+  updateWells();
+  for (let bodyIndex = 0; bodyIndex < BODIES.length; bodyIndex++) {
+    const body = BODIES[bodyIndex];
+    const radius = primaryRadius(body);
+    body.mesh.scale.setScalar(radius);
+    body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
+    const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
+    if (mode === 'visual') {
+      if (body.key === 'sun') {
+        // Preserve the dramatic central funnel used by the original visual mode.
+        p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
+      } else {
+        // A planet must sit above the surface it deforms. Excluding its own well
+        // avoids placing the mesh at the mathematical bottom of that same funnel.
+        const supportHeight = surfaceHeightAt(p.x, p.z, bodyIndex);
+        p.y += supportHeight + radius * 1.08 + 0.12;
+      }
+    }
+    body.mesh.position.copy(p);
+    if (body.rotationHours && deltaSeconds > 0) {
+      body.mesh.rotation.y += Math.sign(body.rotationHours) * deltaSeconds * (2.5 / Math.sqrt(Math.abs(body.rotationHours)));
+    }
+    body.label.visible = labelToggle.checked;
+  }
+  sunLight.position.copy(bodyByKey.get('sun').mesh.position);
+}
+'''
+
+          if source.count(old_surface) != 1:
+              raise SystemExit('surfaceHeightAt esperado não encontrado exatamente uma vez')
+          if source.count(old_meshes) != 1:
+              raise SystemExit('updatePrimaryMeshes esperado não encontrado exatamente uma vez')
+
+          source = source.replace(old_surface, new_surface, 1)
+          source = source.replace(old_meshes, new_meshes, 1)
+          path.write_text(source, encoding='utf-8')
+          PY
+
+          grep -F 'function surfaceHeightAt(x, z, excludeWellIndex = -1)' src/main.js
+          grep -F 'const supportHeight = surfaceHeightAt(p.x, p.z, bodyIndex);' src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit validated fix
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo 'Nenhuma alteração pendente.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/main.js
+          git commit -m 'fix(v3): keep planets above gravity grid'
+          git push origin HEAD:main
