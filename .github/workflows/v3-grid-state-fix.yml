@@ -1,0 +1,114 @@
+name: V3 gravity grid state fix
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch-validate-commit:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply grid-state fix
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path('src/main.js')
+          text = path.read_text(encoding='utf-8')
+
+          def replace_once(old, new, label):
+              global text
+              count = text.count(old)
+              if count != 1:
+                  raise SystemExit(f'{label}: esperado 1 match, encontrado {count}')
+              text = text.replace(old, new, 1)
+
+          replace_once(
+              "function scenePosition(position) {\n  return mode === 'scientific' ? scientificScenePosition(position) : visualScenePosition(position);\n}\n",
+              "function scenePosition(position) {\n  return mode === 'scientific' ? scientificScenePosition(position) : visualScenePosition(position);\n}\n\nfunction gravityDeformationEnabled() {\n  return mode === 'visual' && gridToggle.checked;\n}\n",
+              'gravity deformation helper'
+          )
+
+          replace_once(
+              "function updateWells() {\n  if (mode !== 'visual') return;",
+              "function updateWells() {\n  if (!gravityDeformationEnabled()) return;",
+              'updateWells guard'
+          )
+
+          replace_once(
+              "    if (mode === 'visual') {\n      if (body.key === 'sun') {",
+              "    if (gravityDeformationEnabled()) {\n      if (body.key === 'sun') {",
+              'primary body deformation guard'
+          )
+
+          replace_once(
+              "    if (mode === 'visual') p.y += centralSurfaceHeight(p.x, p.z) + 0.25;",
+              "    if (gravityDeformationEnabled()) p.y += centralSurfaceHeight(p.x, p.z) + 0.25;",
+              'comet deformation guard'
+          )
+
+          replace_once(
+              "      if (mode === 'visual') v.y += centralSurfaceHeight(v.x, v.z) + 0.16;",
+              "      if (gravityDeformationEnabled()) v.y += centralSurfaceHeight(v.x, v.z) + 0.16;",
+              'orbit deformation guard'
+          )
+
+          replace_once(
+              "    if (mode === 'visual') sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;",
+              "    if (gravityDeformationEnabled()) sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;",
+              'asteroid deformation guard'
+          )
+
+          replace_once(
+              "gridToggle.addEventListener('change', () => {\n  if (mode === 'scientific') return;\n  gravityGrid.visible = gridToggle.checked;\n  underGrid.visible = gridToggle.checked;\n});",
+              "gridToggle.addEventListener('change', () => {\n  if (mode === 'scientific') return;\n  gravityGrid.visible = gridToggle.checked;\n  underGrid.visible = gridToggle.checked;\n\n  // A malha visual e a deformação vertical são um único estado.\n  // Ao alternar, recalcule imediatamente todos os elementos dependentes.\n  updateBodies();\n  lastOrbitEpochMs = 0;\n  lastBeltEpochMs = Number.NaN;\n  updateOrbitLines(true);\n  updateAsteroidBelt(true);\n\n  if (focusedBody) positionCameraAtFocus({ preserveOffset: true });\n});",
+              'grid toggle refresh'
+          )
+
+          path.write_text(text + ('' if text.endswith('\n') else '\n'), encoding='utf-8')
+          PY
+
+          grep -F "function gravityDeformationEnabled()" src/main.js
+          grep -F "if (gravityDeformationEnabled())" src/main.js
+          grep -F "lastBeltEpochMs = Number.NaN;" src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit validated fix
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo 'Nenhuma alteração pendente.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.js
+          git commit -m 'fix(v3): couple gravity deformation to grid visibility'
+          git push origin HEAD:main
