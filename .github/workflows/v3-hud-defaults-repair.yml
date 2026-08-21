@@ -1,0 +1,153 @@
+name: V3 HUD and defaults repair
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch-validate-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply requested V3 UI changes
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          def replace_once(text, old, new, label):
+              count = text.count(old)
+              if count != 1:
+                  raise SystemExit(f'{label}: esperado 1 match, encontrado {count}')
+              return text.replace(old, new, 1)
+
+          # Layer defaults: moons, asteroids and comets start disabled.
+          index_path = Path('index.html')
+          index = index_path.read_text(encoding='utf-8')
+          index = replace_once(index,
+              '<label><input id="moonToggle" type="checkbox" checked /> Luas</label>',
+              '<label><input id="moonToggle" type="checkbox" /> Luas</label>',
+              'moonToggle default')
+          index = replace_once(index,
+              '<label><input id="beltToggle" type="checkbox" checked /> Asteroides</label>',
+              '<label><input id="beltToggle" type="checkbox" /> Asteroides</label>',
+              'beltToggle default')
+          index = replace_once(index,
+              '<label><input id="cometToggle" type="checkbox" checked /> Cometas</label>',
+              '<label><input id="cometToggle" type="checkbox" /> Cometas</label>',
+              'cometToggle default')
+          index_path.write_text(index, encoding='utf-8')
+
+          # ESC toggles the whole HUD while preserving every control state.
+          main_path = Path('src/main.js')
+          main = main_path.read_text(encoding='utf-8')
+          main = replace_once(main,
+              "let jplRequestController = null;\n",
+              "let jplRequestController = null;\nlet hudVisible = true;\n",
+              'HUD state')
+
+          anchor = "function exactOverrideFor(key) {\n"
+          hud_functions = """function setHudVisible(visible) {
+  hudVisible = Boolean(visible);
+  app.classList.toggle('hud-hidden', !hudVisible);
+  app.dataset.hudVisible = String(hudVisible);
+  labelRenderer.domElement.style.display = hudVisible ? '' : 'none';
+
+  for (const element of [$('.topbar'), $('.control-panel'), $('.info-card'), $('.legend')]) {
+    if (element) element.setAttribute('aria-hidden', String(!hudVisible));
+  }
+}
+
+function toggleHud() {
+  setHudVisible(!hudVisible);
+}
+
+"""
+          main = replace_once(main, anchor, hud_functions + anchor, 'HUD functions')
+
+          listener_anchor = "renderer.domElement.addEventListener('pointerdown', (event) => {\n"
+          key_listener = """document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.repeat) return;
+  event.preventDefault();
+  toggleHud();
+});
+
+"""
+          main = replace_once(main, listener_anchor, key_listener + listener_anchor, 'ESC listener')
+
+          init_anchor = "const clock = new THREE.Clock();\nsetMode('visual');\n"
+          main = replace_once(main,
+              init_anchor,
+              "const clock = new THREE.Clock();\nsetHudVisible(true);\nsetMode('visual');\n",
+              'HUD initialization')
+          main_path.write_text(main, encoding='utf-8')
+
+          # Smooth HUD hide/show. The Three.js canvas remains untouched.
+          style_path = Path('src/style.css')
+          style = style_path.read_text(encoding='utf-8')
+          css_anchor = "#scene .label-layer { position: absolute; inset: 0; pointer-events: none; }\n"
+          hud_css = """
+
+.topbar,
+.control-panel,
+.info-card,
+.legend {
+  transition: opacity 160ms ease, visibility 160ms ease;
+}
+
+#app.hud-hidden .topbar,
+#app.hud-hidden .control-panel,
+#app.hud-hidden .info-card,
+#app.hud-hidden .legend {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+"""
+          style = replace_once(style, css_anchor, css_anchor + hud_css, 'HUD CSS')
+          style_path.write_text(style, encoding='utf-8')
+          PY
+
+          grep -F 'id="moonToggle" type="checkbox" />' index.html
+          grep -F 'id="beltToggle" type="checkbox" />' index.html
+          grep -F 'id="cometToggle" type="checkbox" />' index.html
+          grep -F "event.key !== 'Escape'" src/main.js
+          grep -F '#app.hud-hidden .control-panel' src/style.css
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit validated changes
+        shell: bash
+        run: |
+          if git diff --quiet -- index.html src/main.js src/style.css; then
+            echo 'Nenhuma alteração pendente.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- index.html src/main.js src/style.css
+          git commit -m 'fix(v3): default optional layers off and add Esc HUD toggle'
+          git push origin HEAD:main
