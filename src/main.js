@@ -352,9 +352,11 @@ function scenePosition(position) {
   return mode === 'scientific' ? scientificScenePosition(position) : visualScenePosition(position);
 }
 
-function surfaceHeightAt(x, z) {
+function surfaceHeightAt(x, z, excludeWellIndex = -1) {
   let h = 0;
-  for (const well of wellUniforms) {
+  for (let i = 0; i < wellUniforms.length; i++) {
+    if (i === excludeWellIndex) continue;
+    const well = wellUniforms[i];
     const dx = x - well.x;
     const dz = z - well.y;
     h -= well.z / Math.sqrt(dx * dx + dz * dz + well.w);
@@ -431,12 +433,20 @@ function updateWells() {
 
 function updatePrimaryMeshes(deltaSeconds = 0) {
   updateWells();
-  for (const body of BODIES) {
+  for (let bodyIndex = 0; bodyIndex < BODIES.length; bodyIndex++) {
+    const body = BODIES[bodyIndex];
     const radius = primaryRadius(body);
     body.mesh.scale.setScalar(radius);
     body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
     const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
-    if (mode === 'visual') p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
+    if (mode === 'visual') {
+      if (body.key === 'sun') {
+        p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
+      } else {
+        const supportHeight = surfaceHeightAt(p.x, p.z, bodyIndex);
+        p.y += supportHeight + radius * 1.08 + 0.12;
+      }
+    }
     body.mesh.position.copy(p);
     if (body.rotationHours && deltaSeconds > 0) {
       body.mesh.rotation.y += Math.sign(body.rotationHours) * deltaSeconds * (2.5 / Math.sqrt(Math.abs(body.rotationHours)));
