@@ -1,0 +1,283 @@
+name: V3 motion repair
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  repair-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Repair motion, focus and moon presentation
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          path = Path('src/main.js')
+          source = path.read_text(encoding='utf-8')
+
+          def replace_once(old, new, label):
+              global source
+              if old not in source:
+                  if new in source:
+                      print(f'{label}: já aplicado')
+                      return
+                  raise SystemExit(f'{label}: trecho esperado não encontrado')
+              source = source.replace(old, new, 1)
+              print(f'{label}: aplicado')
+
+          replace_once(
+              "const SATELLITE_BOOST_VISUAL = 18;\nconst SATELLITE_BOOST_SCI = 24;",
+              "const SATELLITE_BOOST_SCI = 24;\nconst MAX_CONTINUOUS_DAYS_PER_SECOND = 120;",
+              'limite de velocidade'
+          )
+
+          replace_once(
+              "const pointer = new THREE.Vector2();\nconst pickable = [];",
+              "const pointer = new THREE.Vector2();\nconst focusDelta = new THREE.Vector3();\nconst pickable = [];",
+              'vetor de acompanhamento'
+          )
+
+          replace_once(
+              "let focusedBody = null;\nlet targetCameraOffset = new THREE.Vector3(9, 6, 13);",
+              "let focusedBody = null;\nlet lastFocusPosition = null;\nlet targetCameraOffset = new THREE.Vector3(9, 6, 13);",
+              'estado de foco'
+          )
+
+          old_sat = """function satelliteScenePosition(sat) {
+  const parent = bodyByKey.get(sat.parent);
+  const parentScene = parent.mesh.position.clone();
+  let actualOffset;
+  if (sat.positionData.source === 'jpl') {
+    actualOffset = { x: sat.positionData.x - parent.positionData.x, y: sat.positionData.y - parent.positionData.y, z: sat.positionData.z - parent.positionData.z };
+  } else actualOffset = sat.positionData.parentOffset;
+
+  const boost = mode === 'scientific' ? SATELLITE_BOOST_SCI : SATELLITE_BOOST_VISUAL;
+  const local = new THREE.Vector3(actualOffset.x, actualOffset.z, actualOffset.y);
+  if (mode === 'scientific') local.multiplyScalar(SCI_AU_SCALE * boost);
+  else local.multiplyScalar(650 * boost);
+  return parentScene.add(local);
+}
+"""
+          new_sat = """function satelliteDisplayDistance(sat, parent) {
+  const parentRadius = primaryRadius(parent);
+  const moonRadius = satelliteRadius(sat);
+  const clearance = mode === 'scientific' ? 0.18 : 0.38;
+  const logScale = mode === 'scientific' ? 0.55 : 1.25;
+  return parentRadius + moonRadius + clearance + Math.log1p(sat.distanceKm / 200_000) * logScale;
+}
+
+function satelliteScenePosition(sat) {
+  const parent = bodyByKey.get(sat.parent);
+  const parentScene = parent.mesh.position.clone();
+  let actualOffset;
+  if (sat.positionData.source === 'jpl') {
+    actualOffset = { x: sat.positionData.x - parent.positionData.x, y: sat.positionData.y - parent.positionData.y, z: sat.positionData.z - parent.positionData.z };
+  } else actualOffset = sat.positionData.parentOffset;
+
+  const local = new THREE.Vector3(actualOffset.x, actualOffset.z, actualOffset.y);
+  if (local.lengthSq() < 1e-16) local.set(1, 0, 0);
+  local.normalize().multiplyScalar(satelliteDisplayDistance(sat, parent));
+  return parentScene.add(local);
+}
+"""
+          replace_once(old_sat, new_sat, 'escala local das luas')
+
+          replace_once(
+              "    sat.label.visible = moonToggle.checked && labelToggle.checked;",
+              "    sat.label.visible = moonToggle.checked && labelToggle.checked && (focusedBody?.key === sat.key || focusedBody?.key === sat.parent);",
+              'rótulos contextuais das luas'
+          )
+
+          replace_once(
+              "  const max = Math.log(3650);",
+              "  const max = Math.log(MAX_CONTINUOUS_DAYS_PER_SECOND);",
+              'velocidade contínua legível'
+          )
+
+          marker = "function selectBody(name) {"
+          helpers = """function focusedScenePosition(body = focusedBody) {
+  if (!body?.mesh || body.mesh.visible === false) return null;
+  return body.kind === 'comet' ? body.group.position : body.mesh.position;
+}
+
+function positionCameraAtFocus(body = focusedBody) {
+  const focusPos = focusedScenePosition(body);
+  if (!focusPos) return;
+  controls.target.copy(focusPos);
+  camera.position.copy(focusPos).add(targetCameraOffset);
+  lastFocusPosition = focusPos.clone();
+  controls.update();
+}
+
+"""
+          if helpers not in source:
+              if marker not in source:
+                  raise SystemExit('helpers de foco: marcador não encontrado')
+              source = source.replace(marker, helpers + marker, 1)
+              print('helpers de foco: aplicado')
+
+          old_system = """  if (name === 'Sistema Solar') {
+    focusedBody = null;
+    focusSelect.value = name;
+    updateSelectedInfo();
+    updateJplUi();
+    return;
+  }
+"""
+          new_system = """  if (name === 'Sistema Solar') {
+    focusedBody = null;
+    lastFocusPosition = null;
+    focusSelect.value = name;
+    camera.position.set(mode === 'scientific' ? 165 : 48, mode === 'scientific' ? 120 : 35, mode === 'scientific' ? 235 : 70);
+    controls.target.set(0, mode === 'scientific' ? 0 : -4, 0);
+    controls.update();
+    updateSatelliteMeshes();
+    updateSelectedInfo();
+    updateJplUi();
+    return;
+  }
+"""
+          replace_once(old_system, new_system, 'retorno ao sistema solar')
+
+          old_body = """  focusedBody = body;
+  focusSelect.value = name;
+  const size = body.parent ? 3.2 : body.kind === 'comet' ? 4.5 : Math.max(primaryRadius(body), 0.5) * 7.5;
+  targetCameraOffset.set(size * 0.8, size * 0.58, size);
+  updateSelectedInfo();
+  updateJplUi();
+"""
+          new_body = """  focusedBody = body;
+  focusSelect.value = name;
+  if (body.parent && !moonToggle.checked) moonToggle.checked = true;
+  if (body.kind === 'comet' && !cometToggle.checked) cometToggle.checked = true;
+  updateSatelliteMeshes();
+  updateCometMeshes();
+  const size = body.parent ? 3.2 : body.kind === 'comet' ? 4.5 : Math.max(primaryRadius(body), 0.5) * 7.5;
+  targetCameraOffset.set(size * 0.8, size * 0.58, size);
+  positionCameraAtFocus(body);
+  updateSelectedInfo();
+  updateJplUi();
+"""
+          replace_once(old_body, new_body, 'centralização ao selecionar corpo')
+
+          old_mode_tail = """  updateBodies();
+  updateOrbitLines(true);
+  updateAsteroidBelt(true);
+  updateTimeUi(true);
+}
+"""
+          new_mode_tail = """  updateBodies();
+  updateOrbitLines(true);
+  updateAsteroidBelt(true);
+  if (focusedBody) positionCameraAtFocus();
+  updateTimeUi(true);
+}
+"""
+          replace_once(old_mode_tail, new_mode_tail, 'preservação de foco ao trocar modo')
+
+          old_sync = """  try {
+    const payload = await fetchHorizonsVector(bodyAtRequest.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+    exactOverrides.set(bodyAtRequest.key, { vector: payload.vector, dateMs: dateAtRequest.getTime(), source: payload.source, apiVersion: payload.apiVersion, referencePlane: payload.referencePlane, cached: payload.cached });
+"""
+          new_sync = """  try {
+    if (bodyAtRequest.parent) {
+      const parentBody = bodyByKey.get(bodyAtRequest.parent);
+      if (parentBody?.horizonsTarget) {
+        const parentPayload = await fetchHorizonsVector(parentBody.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+        exactOverrides.set(parentBody.key, { vector: parentPayload.vector, dateMs: dateAtRequest.getTime(), source: parentPayload.source, apiVersion: parentPayload.apiVersion, referencePlane: parentPayload.referencePlane, cached: parentPayload.cached });
+      }
+    }
+    const payload = await fetchHorizonsVector(bodyAtRequest.horizonsTarget, dateAtRequest, { signal: jplRequestController.signal });
+    exactOverrides.set(bodyAtRequest.key, { vector: payload.vector, dateMs: dateAtRequest.getTime(), source: payload.source, apiVersion: payload.apiVersion, referencePlane: payload.referencePlane, cached: payload.cached });
+"""
+          replace_once(old_sync, new_sync, 'sincronização JPL de satélite e planeta-pai')
+
+          replace_once(
+              "  focusedBody = null;\n  focusSelect.value = 'Sistema Solar';",
+              "  focusedBody = null;\n  lastFocusPosition = null;\n  focusSelect.value = 'Sistema Solar';",
+              'vista superior sem foco residual'
+          )
+
+          old_labels = """labelToggle.addEventListener('change', () => {
+  [...BODIES, ...SATELLITES, ...COMETS].forEach((body) => { if (body.label) body.label.visible = labelToggle.checked && (!body.parent || moonToggle.checked) && (body.kind !== 'comet' || cometToggle.checked); });
+});
+"""
+          new_labels = """labelToggle.addEventListener('change', () => {
+  BODIES.forEach((body) => { if (body.label) body.label.visible = labelToggle.checked; });
+  updateSatelliteMeshes();
+  updateCometMeshes();
+});
+"""
+          replace_once(old_labels, new_labels, 'controle de rótulos')
+
+          old_follow = """  if (focusedBody?.mesh && focusedBody.mesh.visible !== false) {
+    const focusPos = focusedBody.kind === 'comet' ? focusedBody.group.position : focusedBody.mesh.position;
+    controls.target.lerp(focusPos, 0.075);
+    const desiredCamera = focusPos.clone().add(targetCameraOffset);
+    if (camera.position.distanceTo(desiredCamera) > 0.4) camera.position.lerp(desiredCamera, 0.025);
+  }
+"""
+          new_follow = """  const focusPos = focusedScenePosition();
+  if (focusPos) {
+    if (lastFocusPosition) {
+      focusDelta.copy(focusPos).sub(lastFocusPosition);
+      camera.position.add(focusDelta);
+      controls.target.add(focusDelta);
+      lastFocusPosition.copy(focusPos);
+    } else {
+      controls.target.copy(focusPos);
+      lastFocusPosition = focusPos.clone();
+    }
+  } else {
+    lastFocusPosition = null;
+  }
+"""
+          replace_once(old_follow, new_follow, 'acompanhamento sem perseguição')
+
+          path.write_text(source, encoding='utf-8')
+          PY
+
+          grep -F "MAX_CONTINUOUS_DAYS_PER_SECOND = 120" src/main.js
+          grep -F "positionCameraAtFocus(body);" src/main.js
+          grep -F "focusDelta.copy(focusPos).sub(lastFocusPosition);" src/main.js
+          grep -F "Math.log1p(sat.distanceKm / 200_000)" src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit repaired runtime
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo "Nenhuma alteração pendente."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- src/main.js
+          git commit -m "fix(v3): stabilize orbital motion and camera focus"
+          git push origin HEAD:main
