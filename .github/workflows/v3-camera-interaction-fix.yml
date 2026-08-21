@@ -1,0 +1,102 @@
+name: V3 camera interaction fix
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch-validate-commit:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply camera interaction fix
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path('src/main.js')
+          text = path.read_text(encoding='utf-8')
+
+          def replace_once(old, new, label):
+              global text
+              count = text.count(old)
+              if count != 1:
+                  raise SystemExit(f'{label}: esperado 1 match, encontrado {count}')
+              text = text.replace(old, new, 1)
+
+          replace_once(
+              "const controls = new OrbitControls(camera, renderer.domElement);\ncontrols.enableDamping = true;\ncontrols.dampingFactor = 0.055;\ncontrols.minDistance = 2;\ncontrols.maxDistance = 850;\ncontrols.maxPolarAngle = Math.PI * 0.499;\ncontrols.target.set(0, -4, 0);",
+              "const controls = new OrbitControls(camera, renderer.domElement);\ncontrols.enableDamping = true;\ncontrols.dampingFactor = 0.08;\ncontrols.rotateSpeed = 0.55;\ncontrols.zoomSpeed = 0.8;\ncontrols.enablePan = false;\ncontrols.minDistance = 2;\ncontrols.maxDistance = 850;\ncontrols.minPolarAngle = Math.PI * 0.04;\ncontrols.maxPolarAngle = Math.PI * 0.96;\ncontrols.target.set(0, 0, 0);",
+              'OrbitControls configuration'
+          )
+
+          replace_once(
+              "function setOverviewCamera() {\n  lastFocusPosition = null;\n  if (mode === 'scientific') {\n    camera.position.set(165, 120, 235);\n    controls.target.set(0, 0, 0);\n  } else {\n    camera.position.set(48, 35, 70);\n    controls.target.set(0, -4, 0);\n  }\n  controls.update();\n}",
+              "function overviewCenter() {\n  return bodyByKey.get('sun')?.mesh?.position?.clone() ?? new THREE.Vector3();\n}\n\nfunction alignOverviewTarget({ preserveOffset = true } = {}) {\n  const center = overviewCenter();\n  if (preserveOffset) {\n    const offset = camera.position.clone().sub(controls.target);\n    camera.position.copy(center).add(offset);\n  }\n  controls.target.copy(center);\n  controls.update();\n}\n\nfunction setOverviewCamera() {\n  lastFocusPosition = null;\n  const center = overviewCenter();\n  const offset = mode === 'scientific'\n    ? new THREE.Vector3(165, 120, 235)\n    : new THREE.Vector3(48, 35, 70);\n  camera.position.copy(center).add(offset);\n  controls.target.copy(center);\n  controls.update();\n}",
+              'overview camera pivot'
+          )
+
+          replace_once(
+              "topViewButton.addEventListener('click', () => {\n  focusedBody = null;\n  focusSelect.value = 'Sistema Solar';\n  lastFocusPosition = null;\n  camera.position.set(0.01, mode === 'scientific' ? 420 : 112, 0.01);\n  controls.target.set(0, mode === 'scientific' ? 0 : -5, 0);\n  controls.update();\n  updateSatelliteMeshes();\n  updateSelectedInfo();\n  updateJplUi();\n});",
+              "topViewButton.addEventListener('click', () => {\n  focusedBody = null;\n  focusSelect.value = 'Sistema Solar';\n  lastFocusPosition = null;\n  const center = overviewCenter();\n  camera.position.set(center.x + 0.01, center.y + (mode === 'scientific' ? 420 : 112), center.z + 0.01);\n  controls.target.copy(center);\n  controls.update();\n  updateSatelliteMeshes();\n  updateSelectedInfo();\n  updateJplUi();\n});",
+              'top view pivot'
+          )
+
+          replace_once(
+              "  if (focusedBody) positionCameraAtFocus({ preserveOffset: true });\n});\norbitToggle.addEventListener('change'",
+              "  if (focusedBody) positionCameraAtFocus({ preserveOffset: true });\n  else alignOverviewTarget({ preserveOffset: true });\n});\norbitToggle.addEventListener('change'",
+              'grid toggle overview alignment'
+          )
+
+          replace_once(
+              "renderer.domElement.addEventListener('pointerdown', (event) => {\n  const rect = renderer.domElement.getBoundingClientRect();\n  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;\n  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;\n  raycaster.setFromCamera(pointer, camera);\n  const hit = raycaster.intersectObjects(pickable, false)[0];\n  if (hit) selectBody(hit.object.userData.bodyName);\n});",
+              "let selectionPointerStart = null;\nconst CLICK_DRAG_THRESHOLD_PX = 6;\n\nrenderer.domElement.addEventListener('pointerdown', (event) => {\n  if (event.button !== 0) return;\n  selectionPointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY };\n});\n\nrenderer.domElement.addEventListener('pointerup', (event) => {\n  const start = selectionPointerStart;\n  selectionPointerStart = null;\n  if (!start || start.id !== event.pointerId || event.button !== 0) return;\n\n  const movement = Math.hypot(event.clientX - start.x, event.clientY - start.y);\n  if (movement > CLICK_DRAG_THRESHOLD_PX) return;\n\n  const rect = renderer.domElement.getBoundingClientRect();\n  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;\n  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;\n  raycaster.setFromCamera(pointer, camera);\n  const hit = raycaster.intersectObjects(pickable, false)[0];\n  if (hit) selectBody(hit.object.userData.bodyName);\n});\n\nrenderer.domElement.addEventListener('pointercancel', () => {\n  selectionPointerStart = null;\n});",
+              'click vs drag selection'
+          )
+
+          path.write_text(text + ('' if text.endswith('\n') else '\n'), encoding='utf-8')
+          PY
+
+          grep -F "controls.enablePan = false;" src/main.js
+          grep -F "function overviewCenter()" src/main.js
+          grep -F "CLICK_DRAG_THRESHOLD_PX = 6" src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit validated fix
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo 'Nenhuma alteração pendente.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.js
+          git commit -m 'fix(v3): stabilize click-drag camera navigation'
+          git push origin HEAD:main
