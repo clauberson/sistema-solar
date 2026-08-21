@@ -352,6 +352,10 @@ function scenePosition(position) {
   return mode === 'scientific' ? scientificScenePosition(position) : visualScenePosition(position);
 }
 
+function gravityDeformationEnabled() {
+  return mode === 'visual' && gridToggle.checked;
+}
+
 function surfaceHeightAt(x, z, excludeWellIndex = -1) {
   let h = 0;
   for (let i = 0; i < wellUniforms.length; i++) {
@@ -423,7 +427,7 @@ function computeSatellitePositions() {
 }
 
 function updateWells() {
-  if (mode !== 'visual') return;
+  if (!gravityDeformationEnabled()) return;
   for (let i = 0; i < BODIES.length; i++) {
     const body = BODIES[i];
     const p = body.key === 'sun' ? new THREE.Vector3() : visualScenePosition(body.positionData);
@@ -439,7 +443,7 @@ function updatePrimaryMeshes(deltaSeconds = 0) {
     body.mesh.scale.setScalar(radius);
     body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
     const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
-    if (mode === 'visual') {
+    if (gravityDeformationEnabled()) {
       if (body.key === 'sun') {
         p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
       } else {
@@ -505,7 +509,7 @@ function updateCometMeshes() {
   const sunPosition = bodyByKey.get('sun').mesh.position;
   for (const comet of COMETS) {
     const p = scenePosition(comet.positionData);
-    if (mode === 'visual') p.y += centralSurfaceHeight(p.x, p.z) + 0.25;
+    if (gravityDeformationEnabled()) p.y += centralSurfaceHeight(p.x, p.z) + 0.25;
     comet.group.position.copy(p);
     comet.group.visible = cometToggle.checked;
     comet.mesh.visible = cometToggle.checked;
@@ -539,7 +543,7 @@ function updateOrbitLines(force = false) {
     if (body.key === 'sun') continue;
     const points = orbitPoints(body.key, simDate, mode === 'scientific' ? 300 : 220).map((p) => {
       const v = scenePosition({ ...p, distanceAu: Math.hypot(p.x, p.y, p.z) });
-      if (mode === 'visual') v.y += centralSurfaceHeight(v.x, v.z) + 0.16;
+      if (gravityDeformationEnabled()) v.y += centralSurfaceHeight(v.x, v.z) + 0.16;
       return v;
     });
     const line = planetOrbitLines.get(body.key);
@@ -561,7 +565,7 @@ function updateAsteroidBelt(force = false) {
   for (let i = 0; i < asteroidSeeds.length; i++) {
     const p = asteroidPosition(asteroidSeeds[i], simDate);
     const sceneP = scenePosition({ ...p, distanceAu: Math.hypot(p.x, p.y, p.z) });
-    if (mode === 'visual') sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;
+    if (gravityDeformationEnabled()) sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;
     asteroidPositions[i * 3] = sceneP.x;
     asteroidPositions[i * 3 + 1] = sceneP.y;
     asteroidPositions[i * 3 + 2] = sceneP.z;
@@ -963,6 +967,16 @@ gridToggle.addEventListener('change', () => {
   if (mode === 'scientific') return;
   gravityGrid.visible = gridToggle.checked;
   underGrid.visible = gridToggle.checked;
+
+  // A malha visual e a deformação vertical são um único estado.
+  // Ao alternar, recalcule imediatamente todos os elementos dependentes.
+  updateBodies();
+  lastOrbitEpochMs = 0;
+  lastBeltEpochMs = Number.NaN;
+  updateOrbitLines(true);
+  updateAsteroidBelt(true);
+
+  if (focusedBody) positionCameraAtFocus({ preserveOffset: true });
 });
 orbitToggle.addEventListener('change', () => planetOrbitLines.forEach((line) => { line.visible = orbitToggle.checked; }));
 labelToggle.addEventListener('change', () => {
