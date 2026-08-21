@@ -37,7 +37,7 @@ function rotateOrbital(xPrime, yPrime, iDeg, nodeDeg, argPeriDeg) {
 
   return {
     x: (cosO * cosW - sinO * sinW * cosI) * xPrime + (-cosO * sinW - sinO * cosW * cosI) * yPrime,
-    y: (sinO * cosW + cosO * sinW * cosI) * xPrime + (-sinO * sinW + cosO * cosW * cosI) * yPrime,
+    y: (sinO * cosW + cosO * sinW * cosI) * xPrime + (-sinO * sinW + cosW * cosI) * yPrime,
     z: (sinW * sinI) * xPrime + (cosW * sinI) * yPrime
   };
 }
@@ -80,7 +80,7 @@ export function createAsteroidSeeds(config) {
     // Most main-belt objects stay close to the ecliptic and use modest
     // eccentricities; a long tail still creates natural vertical structure.
     const e = 0.008 + Math.pow(rand(), 1.65) * 0.16;
-    const i = Math.pow(rand(), 2.35) * config.maxInclinationDeg;
+    const i = Math.pow(rand(), 2.45) * config.maxInclinationDeg;
     const node = rand() * 360;
     const argPeri = rand() * 360;
     const mean0 = rand() * Math.PI * 2;
