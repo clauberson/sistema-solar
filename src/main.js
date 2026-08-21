@@ -80,11 +80,15 @@ sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.dampingFactor = 0.055;
+controls.dampingFactor = 0.08;
+controls.rotateSpeed = 0.55;
+controls.zoomSpeed = 0.8;
+controls.enablePan = false;
 controls.minDistance = 2;
 controls.maxDistance = 850;
-controls.maxPolarAngle = Math.PI * 0.499;
-controls.target.set(0, -4, 0);
+controls.minPolarAngle = Math.PI * 0.04;
+controls.maxPolarAngle = Math.PI * 0.96;
+controls.target.set(0, 0, 0);
 
 scene.add(new THREE.HemisphereLight(0x8b75b6, 0x130b1e, 0.46));
 const sunLight = new THREE.PointLight(0xffe2a1, 900, 900, 1.45);
@@ -737,15 +741,28 @@ function focusedScenePosition(body = focusedBody) {
   return body.kind === 'comet' ? body.group.position : body.mesh.position;
 }
 
+function overviewCenter() {
+  return bodyByKey.get('sun')?.mesh?.position?.clone() ?? new THREE.Vector3();
+}
+
+function alignOverviewTarget({ preserveOffset = true } = {}) {
+  const center = overviewCenter();
+  if (preserveOffset) {
+    const offset = camera.position.clone().sub(controls.target);
+    camera.position.copy(center).add(offset);
+  }
+  controls.target.copy(center);
+  controls.update();
+}
+
 function setOverviewCamera() {
   lastFocusPosition = null;
-  if (mode === 'scientific') {
-    camera.position.set(165, 120, 235);
-    controls.target.set(0, 0, 0);
-  } else {
-    camera.position.set(48, 35, 70);
-    controls.target.set(0, -4, 0);
-  }
+  const center = overviewCenter();
+  const offset = mode === 'scientific'
+    ? new THREE.Vector3(165, 120, 235)
+    : new THREE.Vector3(48, 35, 70);
+  camera.position.copy(center).add(offset);
+  controls.target.copy(center);
   controls.update();
 }
 
@@ -934,8 +951,9 @@ topViewButton.addEventListener('click', () => {
   focusedBody = null;
   focusSelect.value = 'Sistema Solar';
   lastFocusPosition = null;
-  camera.position.set(0.01, mode === 'scientific' ? 420 : 112, 0.01);
-  controls.target.set(0, mode === 'scientific' ? 0 : -5, 0);
+  const center = overviewCenter();
+  camera.position.set(center.x + 0.01, center.y + (mode === 'scientific' ? 420 : 112), center.z + 0.01);
+  controls.target.copy(center);
   controls.update();
   updateSatelliteMeshes();
   updateSelectedInfo();
@@ -977,6 +995,7 @@ gridToggle.addEventListener('change', () => {
   updateAsteroidBelt(true);
 
   if (focusedBody) positionCameraAtFocus({ preserveOffset: true });
+  else alignOverviewTarget({ preserveOffset: true });
 });
 orbitToggle.addEventListener('change', () => planetOrbitLines.forEach((line) => { line.visible = orbitToggle.checked; }));
 labelToggle.addEventListener('change', () => {
@@ -988,13 +1007,32 @@ moonToggle.addEventListener('change', updateSatelliteMeshes);
 beltToggle.addEventListener('change', () => { asteroidBelt.visible = beltToggle.checked; });
 cometToggle.addEventListener('change', updateCometMeshes);
 
+let selectionPointerStart = null;
+const CLICK_DRAG_THRESHOLD_PX = 6;
+
 renderer.domElement.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  selectionPointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+
+renderer.domElement.addEventListener('pointerup', (event) => {
+  const start = selectionPointerStart;
+  selectionPointerStart = null;
+  if (!start || start.id !== event.pointerId || event.button !== 0) return;
+
+  const movement = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+  if (movement > CLICK_DRAG_THRESHOLD_PX) return;
+
   const rect = renderer.domElement.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(pickable, false)[0];
   if (hit) selectBody(hit.object.userData.bodyName);
+});
+
+renderer.domElement.addEventListener('pointercancel', () => {
+  selectionPointerStart = null;
 });
 
 function resize() {
