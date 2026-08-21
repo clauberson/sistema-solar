@@ -204,6 +204,20 @@ function makeGlowTexture() {
   return texture;
 }
 
+function makeAsteroidTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.45, 'rgba(255,255,255,.92)');
+  gradient.addColorStop(0.76, 'rgba(255,255,255,.42)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(canvas);
+}
+
 function addLabel(mesh, text, className = 'planet-label') {
   const el = document.createElement('div');
   el.className = className;
@@ -292,7 +306,16 @@ const asteroidSeeds = createAsteroidSeeds(ASTEROID_BELT);
 const asteroidPositions = new Float32Array(ASTEROID_BELT.count * 3);
 const asteroidGeometry = new THREE.BufferGeometry();
 asteroidGeometry.setAttribute('position', new THREE.BufferAttribute(asteroidPositions, 3));
-const asteroidBelt = new THREE.Points(asteroidGeometry, new THREE.PointsMaterial({ color: 0x9b8f7f, size: 0.14, transparent: true, opacity: 0.62, sizeAttenuation: true }));
+const asteroidBelt = new THREE.Points(asteroidGeometry, new THREE.PointsMaterial({
+  color: 0xb8aa96,
+  map: makeAsteroidTexture(),
+  size: 0.105,
+  transparent: true,
+  opacity: 0.68,
+  alphaTest: 0.035,
+  depthWrite: false,
+  sizeAttenuation: true
+}));
 scene.add(asteroidBelt);
 
 let mode = 'visual';
@@ -305,7 +328,7 @@ let lastFocusPosition = null;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
-let lastBeltUpdateMs = 0;
+let lastBeltEpochMs = Number.NaN;
 let jplRequestController = null;
 
 function exactOverrideFor(key) {
@@ -516,9 +539,13 @@ function updateOrbitLines(force = false) {
 }
 
 function updateAsteroidBelt(force = false) {
-  const now = performance.now();
-  if (!force && now - lastBeltUpdateMs < 180) return;
-  lastBeltUpdateMs = now;
+  asteroidBelt.visible = beltToggle.checked;
+  if (!asteroidBelt.visible && !force) return;
+
+  const epochMs = simDate.getTime();
+  if (!force && epochMs === lastBeltEpochMs) return;
+  lastBeltEpochMs = epochMs;
+
   for (let i = 0; i < asteroidSeeds.length; i++) {
     const p = asteroidPosition(asteroidSeeds[i], simDate);
     const sceneP = scenePosition({ ...p, distanceAu: Math.hypot(p.x, p.y, p.z) });
@@ -528,7 +555,6 @@ function updateAsteroidBelt(force = false) {
     asteroidPositions[i * 3 + 2] = sceneP.z;
   }
   asteroidGeometry.attributes.position.needsUpdate = true;
-  asteroidBelt.visible = beltToggle.checked;
 }
 
 function sliderToDaysPerSecond(value) {
