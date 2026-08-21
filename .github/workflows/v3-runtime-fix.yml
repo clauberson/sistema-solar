@@ -1,0 +1,68 @@
+name: V3 runtime fix
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  fix-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Patch null focus guard
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          path = Path('src/main.js')
+          source = path.read_text(encoding='utf-8')
+          old = "  if (focusedBody?.mesh?.visible !== false) {"
+          new = "  if (focusedBody?.mesh && focusedBody.mesh.visible !== false) {"
+          if old in source:
+              source = source.replace(old, new, 1)
+              path.write_text(source, encoding='utf-8')
+              print('Runtime guard corrigido.')
+          elif new in source:
+              print('Runtime guard já estava corrigido.')
+          else:
+              raise SystemExit('Guard esperado não encontrado em src/main.js')
+          PY
+          grep -F "if (focusedBody?.mesh && focusedBody.mesh.visible !== false)" src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit runtime fix
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo "Nenhuma alteração pendente."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- src/main.js
+          git commit -m "fix(v3): guard null focus in animation loop"
+          git push origin HEAD:main
