@@ -1,12 +1,13 @@
 {
-  "name": "sistema-solar-threejs",
+  "name": "sistema-solar-threejs-v2",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test src/astronomy.test.js"
   },
   "dependencies": {
     "three": "^0.179.1"
