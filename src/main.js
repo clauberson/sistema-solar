@@ -810,7 +810,7 @@ function animate() {
   updateAsteroidBelt();
   updateTimeUi();
 
-  if (focusedBody?.mesh?.visible !== false) {
+  if (focusedBody?.mesh && focusedBody.mesh.visible !== false) {
     const focusPos = focusedBody.kind === 'comet' ? focusedBody.group.position : focusedBody.mesh.position;
     controls.target.lerp(focusPos, 0.075);
     const desiredCamera = focusPos.clone().add(targetCameraOffset);
