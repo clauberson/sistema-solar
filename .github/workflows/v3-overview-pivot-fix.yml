@@ -1,0 +1,65 @@
+name: V3 Overview Pivot Fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.v3-overview-pivot-trigger'
+
+permissions:
+  contents: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Patch overview navigation pivot
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('src/main.js')
+          s = p.read_text()
+
+          old = """function overviewCenter() {\n  return bodyByKey.get('sun')?.mesh?.position?.clone() ?? new THREE.Vector3();\n}"""
+          new = """function overviewCenter() {\n  // Navigation uses the heliocentric origin, not the visually displaced Sun.\n  // In gravity-grid mode the Sun is intentionally rendered deep inside the\n  // central well; using that mesh position as the OrbitControls target makes\n  // vertical drags orbit around a point below the grid and produces the\n  // wall/tilt effect seen in the UI.\n  return new THREE.Vector3(0, 0, 0);\n}"""
+          assert old in s, 'overviewCenter block not found'
+          s = s.replace(old, new, 1)
+
+          # The overview center is now static in heliocentric coordinates, so
+          # automatic per-frame chasing is unnecessary and can only introduce
+          # camera corrections while the user is navigating.
+          old = """function followOverviewCenter() {\n  if (cameraInteractionActive) return;\n  if (focusedBody) {\n    lastOverviewPosition = null;\n    return;\n  }\n\n  const center = overviewCenter();\n  if (!lastOverviewPosition) {\n    controls.target.copy(center);\n    lastOverviewPosition = center.clone();\n    return;\n  }\n\n  overviewDelta.copy(center).sub(lastOverviewPosition);\n  if (overviewDelta.lengthSq() > 0) {\n    camera.position.add(overviewDelta);\n    controls.target.add(overviewDelta);\n  }\n  lastOverviewPosition.copy(center);\n}"""
+          new = """function followOverviewCenter() {\n  if (focusedBody || cameraInteractionActive) return;\n  // Heliocentric overview target is intentionally fixed at the origin.\n  // OrbitControls owns the camera completely between pointer start/end.\n  if (!controls.target.equals(overviewCenter())) {\n    controls.target.copy(overviewCenter());\n  }\n  lastOverviewPosition = controls.target.clone();\n}"""
+          assert old in s, 'followOverviewCenter block not found'
+          s = s.replace(old, new, 1)
+
+          # Avoid a hidden target correction when ending an overview drag.
+          old = """function resyncCameraAnchorAfterInteraction() {\n  const anchor = focusedBody ? focusedScenePosition() : overviewCenter();\n  if (!anchor) return;\n\n  const delta = anchor.clone().sub(controls.target);\n  camera.position.add(delta);\n  controls.target.copy(anchor);\n\n  if (focusedBody) {\n    lastFocusPosition = anchor.clone();\n    lastOverviewPosition = null;\n  } else {\n    lastOverviewPosition = anchor.clone();\n    lastFocusPosition = null;\n  }\n  controls.update();\n}"""
+          new = """function resyncCameraAnchorAfterInteraction() {\n  if (!focusedBody) {\n    // In overview OrbitControls already rotated around (0,0,0). Keep the exact\n    // camera pose chosen by the user; do not translate it after pointerup.\n    controls.target.set(0, 0, 0);\n    lastOverviewPosition = controls.target.clone();\n    lastFocusPosition = null;\n    controls.update();\n    return;\n  }\n\n  const anchor = focusedScenePosition();\n  if (!anchor) return;\n  const delta = anchor.clone().sub(controls.target);\n  camera.position.add(delta);\n  controls.target.copy(anchor);\n  lastFocusPosition = anchor.clone();\n  lastOverviewPosition = null;\n  controls.update();\n}"""
+          assert old in s, 'resync block not found'
+          s = s.replace(old, new, 1)
+
+          p.write_text(s)
+          PY
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
+      - name: Commit repair
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.js
+          if git diff --cached --quiet; then
+            echo 'No changes to commit'
+            exit 0
+          fi
+          git commit -m 'fix(v3): orbit overview around heliocentric origin'
+          git push origin HEAD:main
