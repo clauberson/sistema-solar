@@ -332,6 +332,7 @@ let focusedBody = null;
 let lastFocusPosition = null;
 let lastOverviewPosition = null;
 let cameraInteractionActive = false;
+let resumeSimulationAfterInteraction = false;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -797,11 +798,15 @@ function resyncCameraAnchorAfterInteraction() {
 
 controls.addEventListener('start', () => {
   cameraInteractionActive = true;
+  resumeSimulationAfterInteraction = running;
+  if (running) running = false;
 });
 
 controls.addEventListener('end', () => {
   cameraInteractionActive = false;
   resyncCameraAnchorAfterInteraction();
+  if (resumeSimulationAfterInteraction) running = true;
+  resumeSimulationAfterInteraction = false;
 });
 
 function configureCameraNavigation() {
