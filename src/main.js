@@ -80,8 +80,8 @@ sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 // Visual mode intentionally inherits the proven V1 navigation profile.
-controls.enableDamping = true;
-controls.dampingFactor = 0.055;
+controls.enableDamping = false;
+controls.dampingFactor = 0;
 controls.rotateSpeed = 1;
 controls.zoomSpeed = 1;
 controls.enablePan = true;
@@ -798,11 +798,9 @@ function configureCameraNavigation() {
   const scientific = mode === 'scientific';
 
   if (!scientific) {
-    // V1 compatibility profile: do not add pointer start/end corrections or
-    // custom drag compensation in the visual overview. OrbitControls owns the
-    // camera pose exactly as it did in V1.
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.055;
+    // Deterministic visual drag: no inertial movement after pointerup.
+    controls.enableDamping = false;
+    controls.dampingFactor = 0;
     controls.rotateSpeed = 1;
     controls.zoomSpeed = 1;
     controls.enablePan = true;
@@ -1080,17 +1078,59 @@ moonToggle.addEventListener('change', updateSatelliteMeshes);
 beltToggle.addEventListener('change', () => { asteroidBelt.visible = beltToggle.checked; });
 cometToggle.addEventListener('change', updateCometMeshes);
 
-// Keep the V1 pointer contract: OrbitControls owns the complete drag lifecycle.
-// Our application only performs selection at pointerdown and never runs camera
-// or selection logic on pointerup, so releasing a drag cannot alter the pose.
+// Preserve the exact last rendered drag pose. OrbitControls receives pointer
+// events first; these listeners run afterwards and snapshot the resulting pose.
+let visualDragState = null;
+const VISUAL_DRAG_THRESHOLD_PX = 4;
+
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
+  visualDragState = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    maxMovement: 0,
+    position: camera.position.clone(),
+    quaternion: camera.quaternion.clone(),
+    target: controls.target.clone()
+  };
+});
+
+renderer.domElement.addEventListener('pointermove', (event) => {
+  const state = visualDragState;
+  if (!state || state.id !== event.pointerId) return;
+  state.maxMovement = Math.max(
+    state.maxMovement,
+    Math.hypot(event.clientX - state.x, event.clientY - state.y)
+  );
+  state.position.copy(camera.position);
+  state.quaternion.copy(camera.quaternion);
+  state.target.copy(controls.target);
+});
+
+renderer.domElement.addEventListener('pointerup', (event) => {
+  const state = visualDragState;
+  visualDragState = null;
+  if (!state || state.id !== event.pointerId || event.button !== 0) return;
+
+  if (state.maxMovement > VISUAL_DRAG_THRESHOLD_PX) {
+    camera.position.copy(state.position);
+    camera.quaternion.copy(state.quaternion);
+    controls.target.copy(state.target);
+    camera.updateMatrixWorld();
+    return;
+  }
+
   const rect = renderer.domElement.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(pickable, false)[0];
   if (hit) selectBody(hit.object.userData.bodyName);
+});
+
+renderer.domElement.addEventListener('pointercancel', () => {
+  visualDragState = null;
 });
 
 function resize() {
