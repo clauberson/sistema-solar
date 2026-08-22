@@ -79,16 +79,17 @@ labelRenderer.domElement.className = 'label-layer';
 sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = false;
-controls.dampingFactor = 0;
-controls.rotateSpeed = 0.48;
-controls.zoomSpeed = 0.8;
-controls.enablePan = false;
-controls.minDistance = 2;
-controls.maxDistance = 850;
-controls.minPolarAngle = Math.PI * 0.055;
-controls.maxPolarAngle = Math.PI * 0.43;
-controls.target.set(0, 0, 0);
+// Visual mode intentionally inherits the proven V1 navigation profile.
+controls.enableDamping = true;
+controls.dampingFactor = 0.055;
+controls.rotateSpeed = 1;
+controls.zoomSpeed = 1;
+controls.enablePan = true;
+controls.minDistance = 5;
+controls.maxDistance = 180;
+controls.minPolarAngle = 0;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.target.set(0, -4, 0);
 
 scene.add(new THREE.HemisphereLight(0x8b75b6, 0x130b1e, 0.46));
 const sunLight = new THREE.PointLight(0xffe2a1, 900, 900, 1.45);
@@ -745,12 +746,10 @@ function focusedScenePosition(body = focusedBody) {
 }
 
 function overviewCenter() {
-  // Navigation uses the heliocentric origin, not the visually displaced Sun.
-  // In gravity-grid mode the Sun is intentionally rendered deep inside the
-  // central well; using that mesh position as the OrbitControls target makes
-  // vertical drags orbit around a point below the grid and produces the
-  // wall/tilt effect seen in the UI.
-  return new THREE.Vector3(0, 0, 0);
+  // Keep the exact visual-navigation pivot used by V1. The V1 camera behavior
+  // is the compatibility baseline because its click-drag interaction is known
+  // to be stable and predictable.
+  return new THREE.Vector3(0, -4, 0);
 }
 
 function alignOverviewTarget({ preserveOffset = true } = {}) {
@@ -795,34 +794,34 @@ function resyncCameraAnchorAfterInteraction() {
   controls.update();
 }
 
-controls.addEventListener('start', () => {
-  cameraInteractionActive = true;
-});
-
-controls.addEventListener('end', () => {
-  cameraInteractionActive = false;
-
-  // OrbitControls already owns the final camera pose. Never reposition the
-  // camera on pointerup; focused-body tracking stays active continuously and
-  // therefore has no accumulated displacement to apply after the drag.
-});
-
 function configureCameraNavigation() {
   const scientific = mode === 'scientific';
-  controls.enableDamping = false;
-  controls.dampingFactor = 0;
 
-  // OrbitControls maps pointer pixels directly to angular displacement. The
-  // previous values made a short drag rotate a large fraction of the system.
-  // Keep overview navigation deliberate and reserve the faster response for
-  // the scientific free-orbit mode.
-  controls.rotateSpeed = scientific ? 0.26 : 0.16;
-  controls.zoomSpeed = scientific ? 0.75 : 0.62;
+  if (!scientific) {
+    // V1 compatibility profile: do not add pointer start/end corrections or
+    // custom drag compensation in the visual overview. OrbitControls owns the
+    // camera pose exactly as it did in V1.
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.055;
+    controls.rotateSpeed = 1;
+    controls.zoomSpeed = 1;
+    controls.enablePan = true;
+    controls.minDistance = 5;
+    controls.maxDistance = 180;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    return;
+  }
 
-  // Keep a useful visual hemisphere without starting the default camera near
-  // a hard polar boundary, which previously made vertical drags feel sticky.
-  controls.minPolarAngle = Math.PI * (scientific ? 0.03 : 0.12);
-  controls.maxPolarAngle = Math.PI * (scientific ? 0.97 : 0.40);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.055;
+  controls.rotateSpeed = 0.7;
+  controls.zoomSpeed = 0.8;
+  controls.enablePan = false;
+  controls.minDistance = 2;
+  controls.maxDistance = 1000;
+  controls.minPolarAngle = Math.PI * 0.03;
+  controls.maxPolarAngle = Math.PI * 0.97;
 }
 
 function setOverviewCamera() {
@@ -916,7 +915,7 @@ function setMode(nextMode) {
     line.material.opacity = scientific ? 0.36 : 0.28;
   });
   scene.fog.density = scientific ? 0.00075 : 0.0065;
-  controls.maxDistance = scientific ? 1000 : 240;
+  controls.maxDistance = scientific ? 1000 : 180;
   camera.far = scientific ? 6000 : 1600;
   camera.updateProjectionMatrix();
   scaleText.textContent = scientific ? '1 UA = 5 unidades 3D · grade = 1 UA' : 'Distância radial comprimida logaritmicamente';
