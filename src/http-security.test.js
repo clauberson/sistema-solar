@@ -100,11 +100,30 @@ test('rate limit permanece ativo por padrão e confia forwarding só de proxy ex
   assert.equal(parseRateLimitMode('edge', { isProd: true }), 'edge');
   assert.equal(parseRateLimitMode('trusted-proxy', { isProd: true }), 'trusted-proxy');
 
-  const trusted = parseTrustedProxyAddresses('10.0.0.10, ::ffff:127.0.0.1');
-  const proxied = { socket: { remoteAddress: '10.0.0.10' }, headers: { 'x-forwarded-for': '203.0.113.8, 10.0.0.10' } };
+  const trusted = parseTrustedProxyAddresses('10.0.0.10, 10.0.0.9, ::ffff:127.0.0.1');
+  const proxied = { socket: { remoteAddress: '10.0.0.10' }, headers: { 'x-forwarded-for': '203.0.113.8, 10.0.0.9' } };
   assert.equal(resolveRateLimitIdentity(proxied, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
-  const spoofed = { socket: { remoteAddress: '198.51.100.20' }, headers: { 'x-forwarded-for': '203.0.113.8' } };
-  assert.equal(resolveRateLimitIdentity(spoofed, { mode: 'trusted-proxy', trustedProxies: trusted }), '198.51.100.20');
+
+  const spoofedPrefix = {
+    socket: { remoteAddress: '10.0.0.10' },
+    headers: { 'x-forwarded-for': '198.51.100.200, 203.0.113.8' }
+  };
+  assert.equal(resolveRateLimitIdentity(spoofedPrefix, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
+
+  const multipleTrustedHops = {
+    socket: { remoteAddress: '10.0.0.10' },
+    headers: { 'x-forwarded-for': '198.51.100.200, 203.0.113.8, 10.0.0.9' }
+  };
+  assert.equal(resolveRateLimitIdentity(multipleTrustedHops, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
+
+  const malformedTrustedSide = {
+    socket: { remoteAddress: '10.0.0.10' },
+    headers: { 'x-forwarded-for': '203.0.113.8, not-an-ip' }
+  };
+  assert.equal(resolveRateLimitIdentity(malformedTrustedSide, { mode: 'trusted-proxy', trustedProxies: trusted }), '10.0.0.10');
+
+  const untrustedPeer = { socket: { remoteAddress: '198.51.100.20' }, headers: { 'x-forwarded-for': '203.0.113.8' } };
+  assert.equal(resolveRateLimitIdentity(untrustedPeer, { mode: 'trusted-proxy', trustedProxies: trusted }), '198.51.100.20');
   assert.equal(resolveRateLimitIdentity(proxied, { mode: 'edge', trustedProxies: trusted }), null);
 });
 
