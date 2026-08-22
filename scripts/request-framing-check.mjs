@@ -79,7 +79,7 @@ let failures = 0;
 for (const probe of probes) {
   try {
     const result = await runProbe(probe);
-    const rejected = (result.status >= 400 && result.status < 500) || result.cleanDisconnect;
+    const rejected = (result.status >= 400 && result.status < 500 && result.status !== 429) || result.cleanDisconnect;
     console.log(`${rejected ? 'PASS' : 'FAIL'} - ${probe.name}: ${result.firstLine}`);
     if (!rejected) failures += 1;
   } catch (error) {

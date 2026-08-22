@@ -170,9 +170,20 @@ export function validateHorizonsSearchParams(searchParams) {
 export function normalizeIpAddress(value) {
   const raw = String(value || '').trim();
   if (!raw) return null;
+
   const mappedIpv4 = raw.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
-  const candidate = mappedIpv4 || raw;
-  return isIP(candidate) ? candidate : null;
+  if (mappedIpv4) return isIP(mappedIpv4) === 4 ? mappedIpv4 : null;
+
+  const family = isIP(raw);
+  if (family === 4) return raw;
+  if (family !== 6) return null;
+
+  try {
+    const hostname = new URL(`http://[${raw}]/`).hostname;
+    return hostname.slice(1, -1).toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 export function parseTrustedProxyAddresses(raw) {

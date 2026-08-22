@@ -8,6 +8,7 @@ import {
   hasAmbiguousRequestFraming,
   isAllowedDevPath,
   isSensitivePath,
+  normalizeIpAddress,
   parseAllowedOrigins,
   parseRateLimitMode,
   parseTrustedProxyAddresses,
@@ -92,6 +93,14 @@ test('valida parâmetros Horizons de forma estrita', () => {
 
   const duplicate = new URLSearchParams('target=earth&target=mars&date=2026-08-21T21%3A00%3A00.000Z');
   assert.equal(validateHorizonsSearchParams(duplicate).ok, false);
+});
+
+test('canonicaliza IPv6 antes de comparar proxies confiáveis', () => {
+  assert.equal(normalizeIpAddress('2001:0db8:0:0:0:0:0:1'), '2001:db8::1');
+  assert.equal(normalizeIpAddress('2001:db8::1'), '2001:db8::1');
+  const trusted = parseTrustedProxyAddresses('2001:0db8:0:0:0:0:0:1');
+  const req = { socket: { remoteAddress: '2001:db8::1' }, headers: { 'x-forwarded-for': '203.0.113.8' } };
+  assert.equal(resolveRateLimitIdentity(req, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
 });
 
 test('rate limit permanece ativo por padrão e confia forwarding só de proxy explícito', () => {

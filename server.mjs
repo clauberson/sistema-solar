@@ -27,6 +27,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MIN_JPL_INTERVAL_MS = 650;
 const MAX_URL_LENGTH = 2048;
 const MAX_HEADER_SIZE = 16 * 1024;
+const MAX_HEADER_COUNT = 64;
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.APP_ORIGIN, { isProd: IS_PROD, port: PORT });
 const RATE_LIMIT_MODE = parseRateLimitMode(process.env.RATE_LIMIT_MODE, { isProd: IS_PROD });
 const TRUSTED_PROXY_ADDRESSES = parseTrustedProxyAddresses(process.env.TRUSTED_PROXY_IPS);
@@ -266,6 +267,10 @@ function validateRequestEnvelope(req, res) {
     sendText(req, res, 414, 'URI too long');
     return false;
   }
+  if ((req.rawHeaders?.length || 0) / 2 > MAX_HEADER_COUNT) {
+    sendText(req, res, 431, 'Too many request headers');
+    return false;
+  }
   if (hasAmbiguousRequestFraming(req.method, req.headers, req.rawHeaders)) {
     sendText(req, res, 400, 'Ambiguous request framing');
     return false;
@@ -322,7 +327,10 @@ const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE }, async (req,
   await serveStatic(req, res, url);
 });
 
-server.maxHeadersCount = 64;
+// Keep parser-level header count unlimited so framing headers are never
+// silently truncated before validateRequestEnvelope can inspect them. Byte size
+// remains bounded by maxHeaderSize and count is enforced explicitly above.
+server.maxHeadersCount = 0;
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.keepAliveTimeout = 5_000;
