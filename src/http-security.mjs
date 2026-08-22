@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { extname, posix as pathPosix } from 'node:path';
 
 const SENSITIVE_FILENAMES = new Set([
@@ -70,8 +71,6 @@ export function hasAmbiguousRequestFraming(method, headers = {}, rawHeaders = []
   if (Array.isArray(contentLength) || Array.isArray(transferEncoding)) return true;
   if (typeof contentLength === 'string' && contentLength.includes(',')) return true;
 
-  // This application exposes no request-body endpoints. A body framing header on
-  // GET/HEAD/OPTIONS is unnecessary and is rejected to reduce desync ambiguity.
   if (['GET', 'HEAD', 'OPTIONS'].includes(normalizedMethod)) {
     if (transferEncoding) return true;
     if (contentLength && String(contentLength).trim() !== '0') return true;
@@ -143,21 +142,92 @@ export function validateHorizonsSearchParams(searchParams) {
   return { ok: true, target, date };
 }
 
-export function createFixedWindowLimiter({ limit = 30, windowMs = 60_000 } = {}) {
+export function normalizeIpAddress(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const mappedIpv4 = raw.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
+  const candidate = mappedIpv4 || raw;
+  return isIP(candidate) ? candidate : null;
+}
+
+export function parseTrustedProxyAddresses(raw) {
+  const addresses = new Set();
+  for (const item of String(raw || '').split(',')) {
+    const normalized = normalizeIpAddress(item);
+    if (normalized) addresses.add(normalized);
+  }
+  return addresses;
+}
+
+export function parseRateLimitMode(raw, { isProd = false } = {}) {
+  const mode = String(raw || '').trim().toLowerCase() || (isProd ? 'edge' : 'direct');
+  if (!['edge', 'direct', 'trusted-proxy'].includes(mode)) {
+    throw new Error('RATE_LIMIT_MODE deve ser edge, direct ou trusted-proxy.');
+  }
+  return mode;
+}
+
+export function resolveRateLimitIdentity(req, { mode = 'direct', trustedProxies = new Set() } = {}) {
+  if (mode === 'edge') return null;
+  const remote = normalizeIpAddress(req?.socket?.remoteAddress) || 'unknown';
+  if (mode === 'direct') return remote;
+  if (mode !== 'trusted-proxy') throw new Error(`Modo de rate limit inválido: ${mode}`);
+
+  if (remote === 'unknown' || !trustedProxies.has(remote)) return remote;
+  const forwarded = Array.isArray(req?.headers?.['x-forwarded-for'])
+    ? req.headers['x-forwarded-for'][0]
+    : req?.headers?.['x-forwarded-for'];
+  const firstHop = String(forwarded || '').split(',')[0].trim();
+  return normalizeIpAddress(firstHop) || remote;
+}
+
+export function createFixedWindowLimiter({
+  limit = 30,
+  windowMs = 60_000,
+  maxBuckets = 10_000,
+  sweepIntervalMs = windowMs
+} = {}) {
   const buckets = new Map();
-  return function check(key, now = Date.now()) {
+  let nextSweepAt = 0;
+
+  function evictExpired(now) {
+    for (const [id, bucket] of buckets) {
+      if (now >= bucket.resetAt) buckets.delete(id);
+    }
+  }
+
+  function enforceBound() {
+    while (buckets.size >= maxBuckets) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  }
+
+  function check(key, now = Date.now()) {
+    if (now >= nextSweepAt || buckets.size >= maxBuckets) {
+      evictExpired(now);
+      nextSweepAt = now + sweepIntervalMs;
+    }
+
     const id = key || 'unknown';
     const existing = buckets.get(id);
     if (!existing || now >= existing.resetAt) {
+      if (existing) buckets.delete(id);
+      enforceBound();
       const next = { count: 1, resetAt: now + windowMs };
       buckets.set(id, next);
       return { allowed: true, remaining: Math.max(0, limit - 1), resetAt: next.resetAt };
     }
+
     existing.count += 1;
     return {
       allowed: existing.count <= limit,
       remaining: Math.max(0, limit - existing.count),
       resetAt: existing.resetAt
     };
-  };
+  }
+
+  Object.defineProperty(check, 'bucketCount', { value: () => buckets.size });
+  return check;
 }
