@@ -45,7 +45,8 @@ const infoDistance = $('#infoDistance');
 const infoXYZ = $('#infoXYZ');
 const infoOrbit = $('#infoOrbit');
 const infoAccuracy = $('#infoAccuracy');
-const modeButtons = $$('[data-mode]');
+// #app also carries data-mode as state; only actual buttons may call setMode().
+const modeButtons = $$('.mode-switch button[data-mode]');
 const stepButtons = $$('[data-step-days], [data-step-years]');
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -79,7 +80,7 @@ labelRenderer.domElement.className = 'label-layer';
 sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-// Visual mode intentionally inherits the proven V1 navigation profile.
+// Keep V1's visual limits/target, but remove momentum so release is final.
 controls.enableDamping = false;
 controls.dampingFactor = 0;
 controls.rotateSpeed = 1;
@@ -98,7 +99,6 @@ scene.add(sunLight);
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const focusDelta = new THREE.Vector3();
-const overviewDelta = new THREE.Vector3();
 const pickable = [];
 const bodyByName = new Map();
 const bodyByKey = new Map();
@@ -331,8 +331,6 @@ let direction = 1;
 let daysPerSecond = 8;
 let focusedBody = null;
 let lastFocusPosition = null;
-let lastOverviewPosition = null;
-let cameraInteractionActive = false;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -759,38 +757,6 @@ function alignOverviewTarget({ preserveOffset = true } = {}) {
     camera.position.copy(center).add(offset);
   }
   controls.target.copy(center);
-  lastOverviewPosition = center.clone();
-  controls.update();
-}
-
-function followOverviewCenter() {
-  if (focusedBody || cameraInteractionActive) return;
-  // Heliocentric overview target is intentionally fixed at the origin.
-  // OrbitControls owns the camera completely between pointer start/end.
-  if (!controls.target.equals(overviewCenter())) {
-    controls.target.copy(overviewCenter());
-  }
-  lastOverviewPosition = controls.target.clone();
-}
-
-function resyncCameraAnchorAfterInteraction() {
-  if (!focusedBody) {
-    // In overview OrbitControls already rotated around (0,0,0). Keep the exact
-    // camera pose chosen by the user; do not translate it after pointerup.
-    controls.target.set(0, 0, 0);
-    lastOverviewPosition = controls.target.clone();
-    lastFocusPosition = null;
-    controls.update();
-    return;
-  }
-
-  const anchor = focusedScenePosition();
-  if (!anchor) return;
-  const delta = anchor.clone().sub(controls.target);
-  camera.position.add(delta);
-  controls.target.copy(anchor);
-  lastFocusPosition = anchor.clone();
-  lastOverviewPosition = null;
   controls.update();
 }
 
@@ -798,7 +764,8 @@ function configureCameraNavigation() {
   const scientific = mode === 'scientific';
 
   if (!scientific) {
-    // Deterministic visual drag: no inertial movement after pointerup.
+    // controls.update() runs every frame, so damping would keep applying a
+    // residual rotation after release. Manual input must end with zero momentum.
     controls.enableDamping = false;
     controls.dampingFactor = 0;
     controls.rotateSpeed = 1;
@@ -811,8 +778,8 @@ function configureCameraNavigation() {
     return;
   }
 
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.055;
+  controls.enableDamping = false;
+  controls.dampingFactor = 0;
   controls.rotateSpeed = 0.7;
   controls.zoomSpeed = 0.8;
   controls.enablePan = false;
@@ -830,7 +797,6 @@ function setOverviewCamera() {
     : new THREE.Vector3(48, 35, 70);
   camera.position.copy(center).add(offset);
   controls.target.copy(center);
-  lastOverviewPosition = center.clone();
   controls.update();
 }
 
@@ -845,7 +811,6 @@ function positionCameraAtFocus({ preserveOffset = false } = {}) {
   }
   controls.target.copy(focusPos);
   lastFocusPosition = focusPos.clone();
-  lastOverviewPosition = null;
   controls.update();
 }
 
@@ -891,6 +856,8 @@ function followFocusedBody() {
   }
 
   focusDelta.copy(focusPos).sub(lastFocusPosition);
+  // Tracking owns only the common world-space translation. OrbitControls owns
+  // the relative camera-to-target offset and orientation chosen by the user.
   camera.position.add(focusDelta);
   controls.target.add(focusDelta);
   lastFocusPosition.copy(focusPos);
@@ -1024,7 +991,6 @@ topViewButton.addEventListener('click', () => {
   const center = overviewCenter();
   camera.position.set(center.x + 0.01, center.y + (mode === 'scientific' ? 420 : 112), center.z + 0.01);
   controls.target.copy(center);
-  lastOverviewPosition = center.clone();
   controls.update();
   updateSatelliteMeshes();
   updateSelectedInfo();
@@ -1078,8 +1044,7 @@ moonToggle.addEventListener('change', updateSatelliteMeshes);
 beltToggle.addEventListener('change', () => { asteroidBelt.visible = beltToggle.checked; });
 cometToggle.addEventListener('change', updateCometMeshes);
 
-// Preserve the exact last rendered drag pose. OrbitControls receives pointer
-// events first; these listeners run afterwards and snapshot the resulting pose.
+// Track manual interaction movement to distinguish clicks from drags.
 let visualDragState = null;
 const VISUAL_DRAG_THRESHOLD_PX = 4;
 
@@ -1089,10 +1054,7 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
     id: event.pointerId,
     x: event.clientX,
     y: event.clientY,
-    maxMovement: 0,
-    position: camera.position.clone(),
-    quaternion: camera.quaternion.clone(),
-    target: controls.target.clone()
+    maxMovement: 0
   };
 });
 
@@ -1103,9 +1065,6 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     state.maxMovement,
     Math.hypot(event.clientX - state.x, event.clientY - state.y)
   );
-  state.position.copy(camera.position);
-  state.quaternion.copy(camera.quaternion);
-  state.target.copy(controls.target);
 });
 
 renderer.domElement.addEventListener('pointerup', (event) => {
@@ -1114,10 +1073,9 @@ renderer.domElement.addEventListener('pointerup', (event) => {
   if (!state || state.id !== event.pointerId || event.button !== 0) return;
 
   if (state.maxMovement > VISUAL_DRAG_THRESHOLD_PX) {
-    camera.position.copy(state.position);
-    camera.quaternion.copy(state.quaternion);
-    controls.target.copy(state.target);
-    camera.updateMatrixWorld();
+    // OrbitControls registers its move/up handlers during pointerdown, after
+    // these application handlers. Any pose sampled here would be one event
+    // behind, so selection code must never restore camera state after a drag.
     return;
   }
 
