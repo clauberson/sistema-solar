@@ -9,6 +9,9 @@ import {
   isAllowedDevPath,
   isSensitivePath,
   parseAllowedOrigins,
+  parseRateLimitMode,
+  parseTrustedProxyAddresses,
+  resolveRateLimitIdentity,
   validateHorizonsSearchParams
 } from './http-security.mjs';
 
@@ -66,12 +69,28 @@ test('valida parâmetros Horizons de forma estrita', () => {
   assert.equal(validateHorizonsSearchParams(duplicate).ok, false);
 });
 
-test('rate limiter aplica janela fixa por chave', () => {
-  const check = createFixedWindowLimiter({ limit: 2, windowMs: 1000 });
+test('rate limit usa edge por padrão em produção e confia forwarding só de proxy explícito', () => {
+  assert.equal(parseRateLimitMode('', { isProd: true }), 'edge');
+  assert.equal(parseRateLimitMode('', { isProd: false }), 'direct');
+  const trusted = parseTrustedProxyAddresses('10.0.0.10, ::ffff:127.0.0.1');
+  const proxied = { socket: { remoteAddress: '10.0.0.10' }, headers: { 'x-forwarded-for': '203.0.113.8, 10.0.0.10' } };
+  assert.equal(resolveRateLimitIdentity(proxied, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
+  const spoofed = { socket: { remoteAddress: '198.51.100.20' }, headers: { 'x-forwarded-for': '203.0.113.8' } };
+  assert.equal(resolveRateLimitIdentity(spoofed, { mode: 'trusted-proxy', trustedProxies: trusted }), '198.51.100.20');
+  assert.equal(resolveRateLimitIdentity(proxied, { mode: 'edge', trustedProxies: trusted }), null);
+});
+
+test('rate limiter aplica janela fixa, expira buckets e mantém armazenamento limitado', () => {
+  const check = createFixedWindowLimiter({ limit: 2, windowMs: 1000, maxBuckets: 2, sweepIntervalMs: 100 });
   assert.equal(check('client', 100).allowed, true);
   assert.equal(check('client', 200).allowed, true);
   assert.equal(check('client', 300).allowed, false);
+  assert.equal(check('other', 350).allowed, true);
+  assert.equal(check.bucketCount(), 2);
+  assert.equal(check('third', 400).allowed, true);
+  assert.equal(check.bucketCount(), 2);
   assert.equal(check('client', 1200).allowed, true);
+  assert.ok(check.bucketCount() <= 2);
 });
 
 test('decodeRequestPath rejeita escapes inválidos e barra invertida', () => {
