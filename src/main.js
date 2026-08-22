@@ -745,7 +745,12 @@ function focusedScenePosition(body = focusedBody) {
 }
 
 function overviewCenter() {
-  return bodyByKey.get('sun')?.mesh?.position?.clone() ?? new THREE.Vector3();
+  // Navigation uses the heliocentric origin, not the visually displaced Sun.
+  // In gravity-grid mode the Sun is intentionally rendered deep inside the
+  // central well; using that mesh position as the OrbitControls target makes
+  // vertical drags orbit around a point below the grid and produces the
+  // wall/tilt effect seen in the UI.
+  return new THREE.Vector3(0, 0, 0);
 }
 
 function alignOverviewTarget({ preserveOffset = true } = {}) {
@@ -760,42 +765,33 @@ function alignOverviewTarget({ preserveOffset = true } = {}) {
 }
 
 function followOverviewCenter() {
-  if (cameraInteractionActive) return;
-  if (focusedBody) {
-    lastOverviewPosition = null;
-    return;
+  if (focusedBody || cameraInteractionActive) return;
+  // Heliocentric overview target is intentionally fixed at the origin.
+  // OrbitControls owns the camera completely between pointer start/end.
+  if (!controls.target.equals(overviewCenter())) {
+    controls.target.copy(overviewCenter());
   }
-
-  const center = overviewCenter();
-  if (!lastOverviewPosition) {
-    controls.target.copy(center);
-    lastOverviewPosition = center.clone();
-    return;
-  }
-
-  overviewDelta.copy(center).sub(lastOverviewPosition);
-  if (overviewDelta.lengthSq() > 0) {
-    camera.position.add(overviewDelta);
-    controls.target.add(overviewDelta);
-  }
-  lastOverviewPosition.copy(center);
+  lastOverviewPosition = controls.target.clone();
 }
 
 function resyncCameraAnchorAfterInteraction() {
-  const anchor = focusedBody ? focusedScenePosition() : overviewCenter();
-  if (!anchor) return;
+  if (!focusedBody) {
+    // In overview OrbitControls already rotated around (0,0,0). Keep the exact
+    // camera pose chosen by the user; do not translate it after pointerup.
+    controls.target.set(0, 0, 0);
+    lastOverviewPosition = controls.target.clone();
+    lastFocusPosition = null;
+    controls.update();
+    return;
+  }
 
+  const anchor = focusedScenePosition();
+  if (!anchor) return;
   const delta = anchor.clone().sub(controls.target);
   camera.position.add(delta);
   controls.target.copy(anchor);
-
-  if (focusedBody) {
-    lastFocusPosition = anchor.clone();
-    lastOverviewPosition = null;
-  } else {
-    lastOverviewPosition = anchor.clone();
-    lastFocusPosition = null;
-  }
+  lastFocusPosition = anchor.clone();
+  lastOverviewPosition = null;
   controls.update();
 }
 
