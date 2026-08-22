@@ -55,7 +55,23 @@ npm run build
 npm start
 ```
 
-`npm start` serve o conteúdo de `dist/` e mantém `/api/horizons` disponível.
+`npm start` serve o conteúdo de `dist/` e mantém `/api/horizons` disponível. O rate limit do endpoint Horizons permanece **ativo por padrão** no próprio Node (`RATE_LIMIT_MODE=direct`).
+
+Se a aplicação estiver atrás de um CDN/reverse proxy que já aplique um limite equivalente ou mais restritivo, a delegação para a borda deve ser explícita:
+
+```bash
+RATE_LIMIT_MODE=edge npm start
+```
+
+Se o Node precisar identificar clientes individualmente atrás de um proxy confiável, use:
+
+```bash
+RATE_LIMIT_MODE=trusted-proxy \
+TRUSTED_PROXY_IPS=10.0.0.10,10.0.0.11 \
+npm start
+```
+
+Nesse modo, `X-Forwarded-For` só é considerado quando o peer imediato pertence a `TRUSTED_PROXY_IPS`. Consulte `security/README.md` para o hardening e os procedimentos de reteste.
 
 ## Arquivos principais
 
