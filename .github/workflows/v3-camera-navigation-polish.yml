@@ -1,0 +1,127 @@
+name: V3 camera navigation polish
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch-validate-commit:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply navigation polish
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path('src/main.js')
+          text = path.read_text(encoding='utf-8')
+
+          def replace_once(old, new, label):
+              global text
+              count = text.count(old)
+              if count != 1:
+                  raise SystemExit(f'{label}: esperado 1 match, encontrado {count}')
+              text = text.replace(old, new, 1)
+
+          replace_once(
+              "controls.dampingFactor = 0.08;\ncontrols.rotateSpeed = 0.55;\ncontrols.zoomSpeed = 0.8;\ncontrols.enablePan = false;\ncontrols.minDistance = 2;\ncontrols.maxDistance = 850;\ncontrols.minPolarAngle = Math.PI * 0.04;\ncontrols.maxPolarAngle = Math.PI * 0.96;\ncontrols.target.set(0, 0, 0);",
+              "controls.dampingFactor = 0.18;\ncontrols.rotateSpeed = 0.48;\ncontrols.zoomSpeed = 0.8;\ncontrols.enablePan = false;\ncontrols.minDistance = 2;\ncontrols.maxDistance = 850;\ncontrols.minPolarAngle = Math.PI * 0.055;\ncontrols.maxPolarAngle = Math.PI * 0.43;\ncontrols.target.set(0, 0, 0);",
+              'OrbitControls damping and visual polar bounds'
+          )
+
+          replace_once(
+              "const focusDelta = new THREE.Vector3();\nconst pickable = [];",
+              "const focusDelta = new THREE.Vector3();\nconst overviewDelta = new THREE.Vector3();\nconst pickable = [];",
+              'overview delta vector'
+          )
+
+          replace_once(
+              "let lastFocusPosition = null;\nlet targetCameraOffset = new THREE.Vector3(9, 6, 13);",
+              "let lastFocusPosition = null;\nlet lastOverviewPosition = null;\nlet targetCameraOffset = new THREE.Vector3(9, 6, 13);",
+              'overview position state'
+          )
+
+          replace_once(
+              "function alignOverviewTarget({ preserveOffset = true } = {}) {\n  const center = overviewCenter();\n  if (preserveOffset) {\n    const offset = camera.position.clone().sub(controls.target);\n    camera.position.copy(center).add(offset);\n  }\n  controls.target.copy(center);\n  controls.update();\n}\n",
+              "function alignOverviewTarget({ preserveOffset = true } = {}) {\n  const center = overviewCenter();\n  if (preserveOffset) {\n    const offset = camera.position.clone().sub(controls.target);\n    camera.position.copy(center).add(offset);\n  }\n  controls.target.copy(center);\n  lastOverviewPosition = center.clone();\n  controls.update();\n}\n\nfunction followOverviewCenter() {\n  if (focusedBody) {\n    lastOverviewPosition = null;\n    return;\n  }\n\n  const center = overviewCenter();\n  if (!lastOverviewPosition) {\n    controls.target.copy(center);\n    lastOverviewPosition = center.clone();\n    return;\n  }\n\n  overviewDelta.copy(center).sub(lastOverviewPosition);\n  if (overviewDelta.lengthSq() > 0) {\n    camera.position.add(overviewDelta);\n    controls.target.add(overviewDelta);\n  }\n  lastOverviewPosition.copy(center);\n}\n\nfunction configureCameraNavigation() {\n  const scientific = mode === 'scientific';\n  controls.dampingFactor = scientific ? 0.14 : 0.18;\n  controls.rotateSpeed = scientific ? 0.52 : 0.48;\n  controls.minPolarAngle = Math.PI * (scientific ? 0.04 : 0.055);\n  controls.maxPolarAngle = Math.PI * (scientific ? 0.96 : 0.43);\n}\n",
+              'overview follow and navigation mode'
+          )
+
+          replace_once(
+              "  controls.target.copy(center);\n  controls.update();\n}\n\nfunction positionCameraAtFocus",
+              "  controls.target.copy(center);\n  lastOverviewPosition = center.clone();\n  controls.update();\n}\n\nfunction positionCameraAtFocus",
+              'overview initial state'
+          )
+
+          replace_once(
+              "  controls.target.copy(focusPos);\n  lastFocusPosition = focusPos.clone();\n  controls.update();",
+              "  controls.target.copy(focusPos);\n  lastFocusPosition = focusPos.clone();\n  lastOverviewPosition = null;\n  controls.update();",
+              'focused camera clears overview state'
+          )
+
+          replace_once(
+              "  const scientific = mode === 'scientific';\n  gridToggle.disabled = scientific;",
+              "  const scientific = mode === 'scientific';\n  configureCameraNavigation();\n  gridToggle.disabled = scientific;",
+              'configure controls on mode switch'
+          )
+
+          replace_once(
+              "  controls.target.copy(center);\n  controls.update();\n  updateSatelliteMeshes();",
+              "  controls.target.copy(center);\n  lastOverviewPosition = center.clone();\n  controls.update();\n  updateSatelliteMeshes();",
+              'top view overview state'
+          )
+
+          replace_once(
+              "  updateBodies(delta);\n  followFocusedBody();\n  updateOrbitLines();",
+              "  updateBodies(delta);\n  followFocusedBody();\n  followOverviewCenter();\n  updateOrbitLines();",
+              'follow overview each frame'
+          )
+
+          path.write_text(text + ('' if text.endswith('\n') else '\n'), encoding='utf-8')
+          PY
+
+          grep -F "controls.dampingFactor = 0.18;" src/main.js
+          grep -F "function followOverviewCenter()" src/main.js
+          grep -F "function configureCameraNavigation()" src/main.js
+          grep -F "controls.maxPolarAngle = Math.PI * (scientific ? 0.96 : 0.43);" src/main.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Production build
+        run: npm run build
+
+      - name: Commit validated fix
+        shell: bash
+        run: |
+          if git diff --quiet -- src/main.js; then
+            echo 'Nenhuma alteração pendente.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.js
+          git commit -m 'fix(v3): refine orbital camera navigation'
+          git push origin HEAD:main
