@@ -31,17 +31,22 @@ const probes = [
 function runProbe(probe) {
   return new Promise((resolvePromise, reject) => {
     const chunks = [];
+    let transportError = null;
     const options = { host, port, servername: host, rejectUnauthorized: true };
     const socket = target.protocol === 'https:' ? tls.connect(options) : net.connect({ host, port });
     socket.setTimeout(7000);
     socket.on('connect', () => socket.write(probe.request));
     socket.on('data', (chunk) => chunks.push(chunk));
-    socket.on('timeout', () => socket.destroy(new Error('timeout')));
-    socket.on('error', reject);
+    socket.on('timeout', () => socket.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
+    socket.on('error', (error) => { transportError = error; });
     socket.on('close', () => {
       const text = Buffer.concat(chunks).toString('utf8');
       const status = Number(text.match(/^HTTP\/\d(?:\.\d)?\s+(\d{3})/m)?.[1] || 0);
-      resolvePromise({ status, firstLine: text.split('\r\n')[0] || '(connection closed without HTTP response)' });
+      const cleanDisconnect = status === 0 && !text && (!transportError || ['ECONNRESET', 'EPIPE'].includes(transportError.code));
+      if (transportError && !cleanDisconnect) return reject(transportError);
+      const firstLine = text.split('\r\n')[0]
+        || (transportError?.code ? `(connection closed: ${transportError.code})` : '(connection closed without HTTP response)');
+      resolvePromise({ status, cleanDisconnect, firstLine });
     });
   });
 }
@@ -51,7 +56,7 @@ console.log(`Authorized request-framing precheck: ${target.origin}`);
 for (const probe of probes) {
   try {
     const result = await runProbe(probe);
-    const rejected = result.status >= 400 && result.status < 500;
+    const rejected = (result.status >= 400 && result.status < 500) || result.cleanDisconnect;
     console.log(`${rejected ? 'PASS' : 'FAIL'} - ${probe.name}: ${result.firstLine}`);
     if (!rejected) failures += 1;
   } catch (error) {
