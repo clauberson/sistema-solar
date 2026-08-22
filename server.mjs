@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HORIZONS_TARGETS } from './src/data.js';
@@ -12,6 +12,9 @@ import {
   isAllowedDevPath,
   isSensitivePath,
   parseAllowedOrigins,
+  parseRateLimitMode,
+  parseTrustedProxyAddresses,
+  resolveRateLimitIdentity,
   validateHorizonsSearchParams
 } from './src/http-security.mjs';
 
@@ -25,7 +28,12 @@ const MIN_JPL_INTERVAL_MS = 650;
 const MAX_URL_LENGTH = 2048;
 const MAX_HEADER_SIZE = 16 * 1024;
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.APP_ORIGIN, { isProd: IS_PROD, port: PORT });
-const checkApiRateLimit = createFixedWindowLimiter({ limit: 30, windowMs: 60_000 });
+const RATE_LIMIT_MODE = parseRateLimitMode(process.env.RATE_LIMIT_MODE, { isProd: IS_PROD });
+const TRUSTED_PROXY_ADDRESSES = parseTrustedProxyAddresses(process.env.TRUSTED_PROXY_IPS);
+if (RATE_LIMIT_MODE === 'trusted-proxy' && TRUSTED_PROXY_ADDRESSES.size === 0) {
+  throw new Error('RATE_LIMIT_MODE=trusted-proxy exige TRUSTED_PROXY_IPS com os IPs exatos dos proxies confiáveis.');
+}
+const checkApiRateLimit = createFixedWindowLimiter({ limit: 30, windowMs: 60_000, maxBuckets: 10_000 });
 const cache = new Map();
 let queue = Promise.resolve();
 let lastJplAt = 0;
@@ -178,16 +186,6 @@ async function handleApi(req, res, url) {
     return true;
   }
 
-  const rate = checkApiRateLimit(req.socket.remoteAddress || 'unknown');
-  if (!rate.allowed) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1000));
-    sendJson(req, res, 429, { error: 'Muitas consultas ao Horizons. Tente novamente em instantes.' }, {
-      ...cors.headers,
-      'Retry-After': String(retryAfterSeconds)
-    });
-    return true;
-  }
-
   const validation = validateHorizonsSearchParams(url.searchParams);
   if (!validation.ok) {
     sendJson(req, res, 400, { error: validation.error }, cors.headers);
@@ -197,6 +195,22 @@ async function handleApi(req, res, url) {
   if (!HORIZONS_TARGETS[target]) {
     sendJson(req, res, 400, { error: 'Alvo não permitido.' }, cors.headers);
     return true;
+  }
+
+  const rateIdentity = resolveRateLimitIdentity(req, {
+    mode: RATE_LIMIT_MODE,
+    trustedProxies: TRUSTED_PROXY_ADDRESSES
+  });
+  if (rateIdentity) {
+    const rate = checkApiRateLimit(rateIdentity);
+    if (!rate.allowed) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1000));
+      sendJson(req, res, 429, { error: 'Muitas consultas ao Horizons. Tente novamente em instantes.' }, {
+        ...cors.headers,
+        'Retry-After': String(retryAfterSeconds)
+      });
+      return true;
+    }
   }
 
   try {
@@ -232,18 +246,18 @@ async function serveStatic(req, res, url) {
   }
 
   try {
-    const meta = await stat(file);
-    if (!meta.isFile()) throw new Error('not-file');
+    const content = await readFile(file);
     const contentType = mime[extname(file)] || 'application/octet-stream';
     writeHead(res, 200, {
       'Content-Type': contentType,
-      'Content-Length': String(meta.size),
+      'Content-Length': String(content.length),
       'Cache-Control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600'
     });
     if (req.method === 'HEAD') return res.end();
-    res.end(await readFile(file));
+    res.end(content);
   } catch {
-    sendText(req, res, 404, 'Not found');
+    if (!res.headersSent) sendText(req, res, 404, 'Not found');
+    else res.destroy();
   }
 }
 
@@ -324,4 +338,10 @@ server.listen(PORT, '0.0.0.0', () => {
     : [...ALLOWED_ORIGINS].join(', ');
   console.log(`Sistema Solar V3 em http://localhost:${PORT} (${IS_PROD ? 'produção' : 'desenvolvimento'})`);
   console.log(`CORS /api/horizons: ${originNote}`);
+  const rateLimitNote = RATE_LIMIT_MODE === 'edge'
+    ? 'edge/proxy confiável (limiter da aplicação desativado)'
+    : RATE_LIMIT_MODE === 'trusted-proxy'
+      ? `trusted-proxy: ${[...TRUSTED_PROXY_ADDRESSES].join(', ')}`
+      : 'direct: endereço do socket';
+  console.log(`Rate limit /api/horizons: ${rateLimitNote}`);
 });
