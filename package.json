@@ -9,7 +9,9 @@
     "start": "NODE_ENV=production node server.mjs",
     "preview": "npm run build && npm run start",
     "test": "node --test src/*.test.js",
-    "check": "node --check server.mjs && node --check src/main.js && node --check src/astronomy.js && node --check src/local-ephemeris.js && node --check src/horizons-client.js"
+    "check": "node --check server.mjs && node --check src/main.js && node --check src/astronomy.js && node --check src/local-ephemeris.js && node --check src/horizons-client.js && node --check src/http-security.mjs && node --check scripts/host-network-audit.mjs && node --check scripts/request-framing-check.mjs",
+    "security:host-audit": "node scripts/host-network-audit.mjs",
+    "security:request-framing": "node scripts/request-framing-check.mjs"
   },
   "dependencies": {
     "three": "^0.179.1"
