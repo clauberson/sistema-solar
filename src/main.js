@@ -802,10 +802,9 @@ controls.addEventListener('start', () => {
 controls.addEventListener('end', () => {
   cameraInteractionActive = false;
 
-  // In overview, OrbitControls already owns the final camera pose. Do not
-  // touch camera/target on pointerup or the drag appears to snap back.
-  // A focused body still needs to reattach its moving anchor after the drag.
-  if (focusedBody) resyncCameraAnchorAfterInteraction();
+  // OrbitControls already owns the final camera pose. Never reposition the
+  // camera on pointerup; focused-body tracking stays active continuously and
+  // therefore has no accumulated displacement to apply after the drag.
 });
 
 function configureCameraNavigation() {
@@ -882,7 +881,6 @@ function selectBody(name) {
 }
 
 function followFocusedBody() {
-  if (cameraInteractionActive) return;
   const focusPos = focusedScenePosition();
   if (!focusPos) {
     lastFocusPosition = null;
