@@ -79,8 +79,8 @@ labelRenderer.domElement.className = 'label-layer';
 sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.18;
+controls.enableDamping = false;
+controls.dampingFactor = 0;
 controls.rotateSpeed = 0.48;
 controls.zoomSpeed = 0.8;
 controls.enablePan = false;
@@ -331,6 +331,7 @@ let daysPerSecond = 8;
 let focusedBody = null;
 let lastFocusPosition = null;
 let lastOverviewPosition = null;
+let cameraInteractionActive = false;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -759,6 +760,7 @@ function alignOverviewTarget({ preserveOffset = true } = {}) {
 }
 
 function followOverviewCenter() {
+  if (cameraInteractionActive) return;
   if (focusedBody) {
     lastOverviewPosition = null;
     return;
@@ -779,10 +781,38 @@ function followOverviewCenter() {
   lastOverviewPosition.copy(center);
 }
 
+function resyncCameraAnchorAfterInteraction() {
+  const anchor = focusedBody ? focusedScenePosition() : overviewCenter();
+  if (!anchor) return;
+
+  const delta = anchor.clone().sub(controls.target);
+  camera.position.add(delta);
+  controls.target.copy(anchor);
+
+  if (focusedBody) {
+    lastFocusPosition = anchor.clone();
+    lastOverviewPosition = null;
+  } else {
+    lastOverviewPosition = anchor.clone();
+    lastFocusPosition = null;
+  }
+  controls.update();
+}
+
+controls.addEventListener('start', () => {
+  cameraInteractionActive = true;
+});
+
+controls.addEventListener('end', () => {
+  cameraInteractionActive = false;
+  resyncCameraAnchorAfterInteraction();
+});
+
 function configureCameraNavigation() {
   const scientific = mode === 'scientific';
-  controls.dampingFactor = scientific ? 0.14 : 0.18;
-  controls.rotateSpeed = scientific ? 0.52 : 0.48;
+  controls.enableDamping = false;
+  controls.dampingFactor = 0;
+  controls.rotateSpeed = scientific ? 0.50 : 0.44;
   controls.minPolarAngle = Math.PI * (scientific ? 0.04 : 0.055);
   controls.maxPolarAngle = Math.PI * (scientific ? 0.96 : 0.43);
 }
@@ -843,6 +873,7 @@ function selectBody(name) {
 }
 
 function followFocusedBody() {
+  if (cameraInteractionActive) return;
   const focusPos = focusedScenePosition();
   if (!focusPos) {
     lastFocusPosition = null;
