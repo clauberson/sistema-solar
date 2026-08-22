@@ -1080,45 +1080,17 @@ moonToggle.addEventListener('change', updateSatelliteMeshes);
 beltToggle.addEventListener('change', () => { asteroidBelt.visible = beltToggle.checked; });
 cometToggle.addEventListener('change', updateCometMeshes);
 
-let selectionPointerStart = null;
-const CLICK_DRAG_THRESHOLD_PX = 6;
-
+// Keep the V1 pointer contract: OrbitControls owns the complete drag lifecycle.
+// Our application only performs selection at pointerdown and never runs camera
+// or selection logic on pointerup, so releasing a drag cannot alter the pose.
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
-  selectionPointerStart = {
-    id: event.pointerId,
-    x: event.clientX,
-    y: event.clientY,
-    maxMovement: 0
-  };
-});
-
-renderer.domElement.addEventListener('pointermove', (event) => {
-  const start = selectionPointerStart;
-  if (!start || start.id !== event.pointerId) return;
-  const movement = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-  start.maxMovement = Math.max(start.maxMovement, movement);
-});
-
-renderer.domElement.addEventListener('pointerup', (event) => {
-  const start = selectionPointerStart;
-  selectionPointerStart = null;
-  if (!start || start.id !== event.pointerId || event.button !== 0) return;
-
-  // Use the complete pointer path, not only start/end displacement. A drag
-  // that returns near its starting pixel must never be treated as a click.
-  if (start.maxMovement > CLICK_DRAG_THRESHOLD_PX) return;
-
   const rect = renderer.domElement.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(pickable, false)[0];
   if (hit) selectBody(hit.object.userData.bodyName);
-});
-
-renderer.domElement.addEventListener('pointercancel', () => {
-  selectionPointerStart = null;
 });
 
 function resize() {
