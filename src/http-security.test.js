@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  corsHeaders,
+  createFixedWindowLimiter,
+  decodeRequestPath,
+  evaluateCorsOrigin,
+  hasAmbiguousRequestFraming,
+  isAllowedDevPath,
+  isSensitivePath,
+  parseAllowedOrigins,
+  validateHorizonsSearchParams
+} from './http-security.mjs';
+
+test('bloqueia dotfiles, backups e arquivos sensíveis sem bloquear assets normais', () => {
+  for (const path of ['/.env', '/.env.local', '/.git/config', '/wp-config.php', '/backup.sql', '/secret.pem']) {
+    assert.equal(isSensitivePath(path), true, path);
+  }
+  for (const path of ['/', '/index.html', '/src/main.js', '/assets/app.css']) {
+    assert.equal(isSensitivePath(path), false, path);
+  }
+});
+
+test('allowlist do Vite não transforma rotas arbitrárias em SPA 200', () => {
+  assert.equal(isAllowedDevPath('/'), true);
+  assert.equal(isAllowedDevPath('/src/main.js'), true);
+  assert.equal(isAllowedDevPath('/@vite/client'), true);
+  assert.equal(isAllowedDevPath('/node_modules/.vite/deps/three.js'), true);
+  assert.equal(isAllowedDevPath('/src/../.env'), false);
+  assert.equal(isAllowedDevPath('/src/.env'), false);
+  assert.equal(isAllowedDevPath('/phpmyadmin'), false);
+  assert.equal(isAllowedDevPath('/api/docs'), false);
+  assert.equal(isAllowedDevPath('/.env'), false);
+});
+
+test('rejeita framing HTTP ambíguo ou corpo inesperado', () => {
+  assert.equal(hasAmbiguousRequestFraming('GET', { 'content-length': '4', 'transfer-encoding': 'chunked' }), true);
+  assert.equal(hasAmbiguousRequestFraming('GET', { 'transfer-encoding': 'chunked' }), true);
+  assert.equal(hasAmbiguousRequestFraming('GET', { 'content-length': '12' }), true);
+  assert.equal(hasAmbiguousRequestFraming('GET', { 'content-length': '0' }), false);
+  assert.equal(hasAmbiguousRequestFraming('GET', {}, ['Content-Length', '0', 'Content-Length', '0']), true);
+});
+
+test('CORS usa allowlist exata, sem refletir origem arbitrária', () => {
+  const allowed = parseAllowedOrigins('https://solar.example.com', { isProd: true, port: 5173 });
+  assert.deepEqual(evaluateCorsOrigin('https://solar.example.com', allowed), { allowed: true, origin: 'https://solar.example.com' });
+  assert.deepEqual(evaluateCorsOrigin('https://evil.example', allowed), { allowed: false, origin: 'https://evil.example' });
+  assert.equal(corsHeaders('https://solar.example.com')['Access-Control-Allow-Origin'], 'https://solar.example.com');
+});
+
+test('desenvolvimento permite somente origens localhost explícitas por padrão', () => {
+  const allowed = parseAllowedOrigins('', { isProd: false, port: 5173 });
+  assert.equal(evaluateCorsOrigin('http://localhost:5173', allowed).allowed, true);
+  assert.equal(evaluateCorsOrigin('http://127.0.0.1:5173', allowed).allowed, true);
+  assert.equal(evaluateCorsOrigin('https://evil.localhost', allowed).allowed, false);
+});
+
+test('valida parâmetros Horizons de forma estrita', () => {
+  const valid = new URLSearchParams({ target: 'earth', date: '2026-08-21T21:00:00.000Z' });
+  assert.equal(validateHorizonsSearchParams(valid).ok, true);
+
+  const extra = new URLSearchParams({ target: 'earth', date: '2026-08-21T21:00:00.000Z', url: 'https://evil.example' });
+  assert.equal(validateHorizonsSearchParams(extra).ok, false);
+
+  const duplicate = new URLSearchParams('target=earth&target=mars&date=2026-08-21T21%3A00%3A00.000Z');
+  assert.equal(validateHorizonsSearchParams(duplicate).ok, false);
+});
+
+test('rate limiter aplica janela fixa por chave', () => {
+  const check = createFixedWindowLimiter({ limit: 2, windowMs: 1000 });
+  assert.equal(check('client', 100).allowed, true);
+  assert.equal(check('client', 200).allowed, true);
+  assert.equal(check('client', 300).allowed, false);
+  assert.equal(check('client', 1200).allowed, true);
+});
+
+test('decodeRequestPath rejeita escapes inválidos e barra invertida', () => {
+  assert.equal(decodeRequestPath('/src/main.js'), '/src/main.js');
+  assert.equal(decodeRequestPath('/foo\\bar'), null);
+  assert.equal(decodeRequestPath('/%E0%A4%A'), null);
+});
