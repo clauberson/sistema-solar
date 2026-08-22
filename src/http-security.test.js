@@ -24,13 +24,16 @@ test('bloqueia dotfiles, backups e arquivos sensíveis sem bloquear assets norma
   }
 });
 
-test('allowlist do Vite não transforma rotas arbitrárias em SPA 200', () => {
+test('allowlist do Vite não transforma rotas arbitrárias ou sensíveis em SPA 200', () => {
   assert.equal(isAllowedDevPath('/'), true);
   assert.equal(isAllowedDevPath('/src/main.js'), true);
   assert.equal(isAllowedDevPath('/@vite/client'), true);
   assert.equal(isAllowedDevPath('/node_modules/.vite/deps/three.js'), true);
   assert.equal(isAllowedDevPath('/src/../.env'), false);
   assert.equal(isAllowedDevPath('/src/.env'), false);
+  assert.equal(isAllowedDevPath('/src/backup.sql'), false);
+  assert.equal(isAllowedDevPath('/src/secret.pem'), false);
+  assert.equal(isAllowedDevPath('/src/config.php'), false);
   assert.equal(isAllowedDevPath('/phpmyadmin'), false);
   assert.equal(isAllowedDevPath('/api/docs'), false);
   assert.equal(isAllowedDevPath('/.env'), false);
@@ -42,6 +45,28 @@ test('rejeita framing HTTP ambíguo ou corpo inesperado', () => {
   assert.equal(hasAmbiguousRequestFraming('GET', { 'content-length': '12' }), true);
   assert.equal(hasAmbiguousRequestFraming('GET', { 'content-length': '0' }), false);
   assert.equal(hasAmbiguousRequestFraming('GET', {}, ['Content-Length', '0', 'Content-Length', '0']), true);
+});
+
+test('inspeciona framing em rawHeaders mesmo quando req.headers não contém o header tardio', () => {
+  const padding = [];
+  for (let i = 0; i < 64; i += 1) padding.push(`X-Pad-${i}`, 'x');
+
+  assert.equal(
+    hasAmbiguousRequestFraming('GET', {}, [...padding, 'Transfer-Encoding', 'chunked']),
+    true
+  );
+  assert.equal(
+    hasAmbiguousRequestFraming('GET', {}, [...padding, 'Content-Length', '12']),
+    true
+  );
+  assert.equal(
+    hasAmbiguousRequestFraming('GET', {}, [...padding, 'Content-Length', '0']),
+    false
+  );
+  assert.equal(
+    hasAmbiguousRequestFraming('GET', {}, [...padding, 'Content-Length', '0', 'Transfer-Encoding', 'chunked']),
+    true
+  );
 });
 
 test('CORS usa allowlist exata, sem refletir origem arbitrária', () => {
@@ -69,9 +94,12 @@ test('valida parâmetros Horizons de forma estrita', () => {
   assert.equal(validateHorizonsSearchParams(duplicate).ok, false);
 });
 
-test('rate limit usa edge por padrão em produção e confia forwarding só de proxy explícito', () => {
-  assert.equal(parseRateLimitMode('', { isProd: true }), 'edge');
+test('rate limit permanece ativo por padrão e confia forwarding só de proxy explícito', () => {
+  assert.equal(parseRateLimitMode('', { isProd: true }), 'direct');
   assert.equal(parseRateLimitMode('', { isProd: false }), 'direct');
+  assert.equal(parseRateLimitMode('edge', { isProd: true }), 'edge');
+  assert.equal(parseRateLimitMode('trusted-proxy', { isProd: true }), 'trusted-proxy');
+
   const trusted = parseTrustedProxyAddresses('10.0.0.10, ::ffff:127.0.0.1');
   const proxied = { socket: { remoteAddress: '10.0.0.10' }, headers: { 'x-forwarded-for': '203.0.113.8, 10.0.0.10' } };
   assert.equal(resolveRateLimitIdentity(proxied, { mode: 'trusted-proxy', trustedProxies: trusted }), '203.0.113.8');
