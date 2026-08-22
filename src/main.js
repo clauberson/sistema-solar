@@ -80,14 +80,14 @@ sceneHost.appendChild(labelRenderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.dampingFactor = 0.08;
-controls.rotateSpeed = 0.55;
+controls.dampingFactor = 0.18;
+controls.rotateSpeed = 0.48;
 controls.zoomSpeed = 0.8;
 controls.enablePan = false;
 controls.minDistance = 2;
 controls.maxDistance = 850;
-controls.minPolarAngle = Math.PI * 0.04;
-controls.maxPolarAngle = Math.PI * 0.96;
+controls.minPolarAngle = Math.PI * 0.055;
+controls.maxPolarAngle = Math.PI * 0.43;
 controls.target.set(0, 0, 0);
 
 scene.add(new THREE.HemisphereLight(0x8b75b6, 0x130b1e, 0.46));
@@ -97,6 +97,7 @@ scene.add(sunLight);
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const focusDelta = new THREE.Vector3();
+const overviewDelta = new THREE.Vector3();
 const pickable = [];
 const bodyByName = new Map();
 const bodyByKey = new Map();
@@ -329,6 +330,7 @@ let direction = 1;
 let daysPerSecond = 8;
 let focusedBody = null;
 let lastFocusPosition = null;
+let lastOverviewPosition = null;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -752,7 +754,37 @@ function alignOverviewTarget({ preserveOffset = true } = {}) {
     camera.position.copy(center).add(offset);
   }
   controls.target.copy(center);
+  lastOverviewPosition = center.clone();
   controls.update();
+}
+
+function followOverviewCenter() {
+  if (focusedBody) {
+    lastOverviewPosition = null;
+    return;
+  }
+
+  const center = overviewCenter();
+  if (!lastOverviewPosition) {
+    controls.target.copy(center);
+    lastOverviewPosition = center.clone();
+    return;
+  }
+
+  overviewDelta.copy(center).sub(lastOverviewPosition);
+  if (overviewDelta.lengthSq() > 0) {
+    camera.position.add(overviewDelta);
+    controls.target.add(overviewDelta);
+  }
+  lastOverviewPosition.copy(center);
+}
+
+function configureCameraNavigation() {
+  const scientific = mode === 'scientific';
+  controls.dampingFactor = scientific ? 0.14 : 0.18;
+  controls.rotateSpeed = scientific ? 0.52 : 0.48;
+  controls.minPolarAngle = Math.PI * (scientific ? 0.04 : 0.055);
+  controls.maxPolarAngle = Math.PI * (scientific ? 0.96 : 0.43);
 }
 
 function setOverviewCamera() {
@@ -763,6 +795,7 @@ function setOverviewCamera() {
     : new THREE.Vector3(48, 35, 70);
   camera.position.copy(center).add(offset);
   controls.target.copy(center);
+  lastOverviewPosition = center.clone();
   controls.update();
 }
 
@@ -777,6 +810,7 @@ function positionCameraAtFocus({ preserveOffset = false } = {}) {
   }
   controls.target.copy(focusPos);
   lastFocusPosition = focusPos.clone();
+  lastOverviewPosition = null;
   controls.update();
 }
 
@@ -833,6 +867,7 @@ function setMode(nextMode) {
   app.dataset.mode = mode;
   modeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
   const scientific = mode === 'scientific';
+  configureCameraNavigation();
   gridToggle.disabled = scientific;
   gravityGrid.visible = !scientific && gridToggle.checked;
   underGrid.visible = !scientific && gridToggle.checked;
@@ -954,6 +989,7 @@ topViewButton.addEventListener('click', () => {
   const center = overviewCenter();
   camera.position.set(center.x + 0.01, center.y + (mode === 'scientific' ? 420 : 112), center.z + 0.01);
   controls.target.copy(center);
+  lastOverviewPosition = center.clone();
   controls.update();
   updateSatelliteMeshes();
   updateSelectedInfo();
@@ -1068,6 +1104,7 @@ function animate() {
 
   updateBodies(delta);
   followFocusedBody();
+  followOverviewCenter();
   updateOrbitLines();
   updateAsteroidBelt();
   updateTimeUi();
