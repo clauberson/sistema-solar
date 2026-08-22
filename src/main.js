@@ -332,7 +332,6 @@ let focusedBody = null;
 let lastFocusPosition = null;
 let lastOverviewPosition = null;
 let cameraInteractionActive = false;
-let resumeSimulationAfterInteraction = false;
 let targetCameraOffset = new THREE.Vector3(9, 6, 13);
 let lastOrbitEpochMs = 0;
 let lastUiUpdateMs = 0;
@@ -798,24 +797,29 @@ function resyncCameraAnchorAfterInteraction() {
 
 controls.addEventListener('start', () => {
   cameraInteractionActive = true;
-  resumeSimulationAfterInteraction = running;
-  if (running) running = false;
 });
 
 controls.addEventListener('end', () => {
   cameraInteractionActive = false;
   resyncCameraAnchorAfterInteraction();
-  if (resumeSimulationAfterInteraction) running = true;
-  resumeSimulationAfterInteraction = false;
 });
 
 function configureCameraNavigation() {
   const scientific = mode === 'scientific';
   controls.enableDamping = false;
   controls.dampingFactor = 0;
-  controls.rotateSpeed = scientific ? 0.50 : 0.44;
-  controls.minPolarAngle = Math.PI * (scientific ? 0.04 : 0.055);
-  controls.maxPolarAngle = Math.PI * (scientific ? 0.96 : 0.43);
+
+  // OrbitControls maps pointer pixels directly to angular displacement. The
+  // previous values made a short drag rotate a large fraction of the system.
+  // Keep overview navigation deliberate and reserve the faster response for
+  // the scientific free-orbit mode.
+  controls.rotateSpeed = scientific ? 0.26 : 0.16;
+  controls.zoomSpeed = scientific ? 0.75 : 0.62;
+
+  // Keep a useful visual hemisphere without starting the default camera near
+  // a hard polar boundary, which previously made vertical drags feel sticky.
+  controls.minPolarAngle = Math.PI * (scientific ? 0.03 : 0.12);
+  controls.maxPolarAngle = Math.PI * (scientific ? 0.97 : 0.40);
 }
 
 function setOverviewCamera() {
