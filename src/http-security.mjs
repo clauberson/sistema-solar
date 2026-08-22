@@ -46,34 +46,59 @@ export function isAllowedDevPath(pathname) {
   if (decoded === '/' || decoded === '/index.html') return true;
   const segments = decoded.split('/').filter(Boolean);
   if (segments.some((segment) => segment === '..')) return false;
+
+  // Vite owns this hidden cache directory. It is the only hidden-path exception.
   if (decoded.startsWith('/node_modules/.vite/')) return true;
+
+  // Do not allow sensitive files merely because they live under /src or another
+  // otherwise valid development prefix.
+  if (isSensitivePath(decoded)) return false;
+
   if (DEV_ALLOWED_PREFIXES.some((prefix) => prefix !== '/node_modules/.vite/' && decoded.startsWith(prefix))) {
     return !segments.some((segment) => segment.startsWith('.'));
   }
   return false;
 }
 
-export function hasAmbiguousRequestFraming(method, headers = {}, rawHeaders = []) {
-  const normalizedMethod = String(method || 'GET').toUpperCase();
-  const contentLength = headers['content-length'];
-  const transferEncoding = headers['transfer-encoding'];
-
-  let contentLengthCount = 0;
-  let transferEncodingCount = 0;
+function collectRawHeaderValues(rawHeaders, targetName) {
+  const values = [];
   for (let i = 0; i < rawHeaders.length; i += 2) {
     const name = String(rawHeaders[i] || '').toLowerCase();
-    if (name === 'content-length') contentLengthCount += 1;
-    if (name === 'transfer-encoding') transferEncodingCount += 1;
+    if (name === targetName) values.push(String(rawHeaders[i + 1] ?? ''));
   }
+  return values;
+}
 
-  if (contentLengthCount > 1 || transferEncodingCount > 1) return true;
-  if (contentLength && transferEncoding) return true;
-  if (Array.isArray(contentLength) || Array.isArray(transferEncoding)) return true;
-  if (typeof contentLength === 'string' && contentLength.includes(',')) return true;
+export function hasAmbiguousRequestFraming(method, headers = {}, rawHeaders = []) {
+  const normalizedMethod = String(method || 'GET').toUpperCase();
+  const parsedContentLength = headers['content-length'];
+  const parsedTransferEncoding = headers['transfer-encoding'];
+  const rawContentLengths = collectRawHeaderValues(rawHeaders, 'content-length');
+  const rawTransferEncodings = collectRawHeaderValues(rawHeaders, 'transfer-encoding');
 
+  const contentLengthPresent = rawContentLengths.length > 0 || parsedContentLength != null;
+  const transferEncodingPresent = rawTransferEncodings.length > 0 || parsedTransferEncoding != null;
+
+  if (rawContentLengths.length > 1 || rawTransferEncodings.length > 1) return true;
+  if (contentLengthPresent && transferEncodingPresent) return true;
+  if (Array.isArray(parsedContentLength) || Array.isArray(parsedTransferEncoding)) return true;
+
+  const contentLengthValues = rawContentLengths.length
+    ? rawContentLengths
+    : (parsedContentLength == null ? [] : [String(parsedContentLength)]);
+  const transferEncodingValues = rawTransferEncodings.length
+    ? rawTransferEncodings
+    : (parsedTransferEncoding == null ? [] : [String(parsedTransferEncoding)]);
+
+  if (contentLengthValues.some((value) => value.includes(','))) return true;
+  if (transferEncodingValues.some((value) => value.includes(','))) return true;
+
+  // This application exposes no request-body endpoints. Inspect raw headers as
+  // well as req.headers because Node can cap parsed headers via maxHeadersCount
+  // while retaining later framing headers in rawHeaders.
   if (['GET', 'HEAD', 'OPTIONS'].includes(normalizedMethod)) {
-    if (transferEncoding) return true;
-    if (contentLength && String(contentLength).trim() !== '0') return true;
+    if (transferEncodingValues.length) return true;
+    if (contentLengthValues.some((value) => value.trim() !== '0')) return true;
   }
 
   return false;
@@ -159,8 +184,11 @@ export function parseTrustedProxyAddresses(raw) {
   return addresses;
 }
 
-export function parseRateLimitMode(raw, { isProd = false } = {}) {
-  const mode = String(raw || '').trim().toLowerCase() || (isProd ? 'edge' : 'direct');
+export function parseRateLimitMode(raw) {
+  // Safe standalone default: npm start must retain application-level limiting.
+  // Edge mode is explicit and should only be selected when the trusted edge
+  // actually enforces an equivalent or stricter limit.
+  const mode = String(raw || '').trim().toLowerCase() || 'direct';
   if (!['edge', 'direct', 'trusted-proxy'].includes(mode)) {
     throw new Error('RATE_LIMIT_MODE deve ser edge, direct ou trusted-proxy.');
   }
