@@ -201,12 +201,27 @@ export function resolveRateLimitIdentity(req, { mode = 'direct', trustedProxies 
   if (mode === 'direct') return remote;
   if (mode !== 'trusted-proxy') throw new Error(`Modo de rate limit inválido: ${mode}`);
 
+  // Forwarding headers are trusted only when the immediate peer is trusted.
   if (remote === 'unknown' || !trustedProxies.has(remote)) return remote;
-  const forwarded = Array.isArray(req?.headers?.['x-forwarded-for'])
-    ? req.headers['x-forwarded-for'][0]
-    : req?.headers?.['x-forwarded-for'];
-  const firstHop = String(forwarded || '').split(',')[0].trim();
-  return normalizeIpAddress(firstHop) || remote;
+
+  const forwardedHeader = Array.isArray(req?.headers?.['x-forwarded-for'])
+    ? req.headers['x-forwarded-for'].join(',')
+    : String(req?.headers?.['x-forwarded-for'] || '');
+  if (!forwardedHeader.trim()) return remote;
+
+  // Walk from the trusted-proxy side (rightmost XFF hop) toward the client.
+  // Trusted intermediaries are peeled off; the first non-trusted valid address
+  // is the client identity. If the trusted-side chain is malformed, fail closed
+  // to the immediate peer instead of accepting an attacker-controlled earlier hop.
+  const hops = forwardedHeader.split(',').map((value) => value.trim()).filter(Boolean);
+  for (let i = hops.length - 1; i >= 0; i -= 1) {
+    const hop = normalizeIpAddress(hops[i]);
+    if (!hop) return remote;
+    if (trustedProxies.has(hop)) continue;
+    return hop;
+  }
+
+  return remote;
 }
 
 export function createFixedWindowLimiter({
