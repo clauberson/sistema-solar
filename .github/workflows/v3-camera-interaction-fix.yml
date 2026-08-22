@@ -1,0 +1,73 @@
+name: V3 Camera Interaction Fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.v3-camera-interaction-trigger'
+
+permissions:
+  contents: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Patch camera interaction
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('src/main.js')
+          s = p.read_text()
+
+          s = s.replace("controls.enableDamping = true;\ncontrols.dampingFactor = 0.18;", "controls.enableDamping = false;\ncontrols.dampingFactor = 0;")
+
+          old = """let focusedBody = null;\nlet lastFocusPosition = null;\nlet lastOverviewPosition = null;"""
+          new = """let focusedBody = null;\nlet lastFocusPosition = null;\nlet lastOverviewPosition = null;\nlet cameraInteractionActive = false;"""
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          old = """function followOverviewCenter() {\n  if (focusedBody) {"""
+          new = """function followOverviewCenter() {\n  if (cameraInteractionActive) return;\n  if (focusedBody) {"""
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          old = """function followFocusedBody() {\n  const focusPos = focusedScenePosition();"""
+          new = """function followFocusedBody() {\n  if (cameraInteractionActive) return;\n  const focusPos = focusedScenePosition();"""
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          marker = """function configureCameraNavigation() {\n  const scientific = mode === 'scientific';"""
+          replacement = """function resyncCameraAnchorAfterInteraction() {\n  const anchor = focusedBody ? focusedScenePosition() : overviewCenter();\n  if (!anchor) return;\n\n  const delta = anchor.clone().sub(controls.target);\n  camera.position.add(delta);\n  controls.target.copy(anchor);\n\n  if (focusedBody) {\n    lastFocusPosition = anchor.clone();\n    lastOverviewPosition = null;\n  } else {\n    lastOverviewPosition = anchor.clone();\n    lastFocusPosition = null;\n  }\n  controls.update();\n}\n\ncontrols.addEventListener('start', () => {\n  cameraInteractionActive = true;\n});\n\ncontrols.addEventListener('end', () => {\n  cameraInteractionActive = false;\n  resyncCameraAnchorAfterInteraction();\n});\n\nfunction configureCameraNavigation() {\n  const scientific = mode === 'scientific';"""
+          assert marker in s
+          s = s.replace(marker, replacement, 1)
+
+          old = """  controls.dampingFactor = scientific ? 0.14 : 0.18;\n  controls.rotateSpeed = scientific ? 0.52 : 0.48;"""
+          new = """  controls.enableDamping = false;\n  controls.dampingFactor = 0;\n  controls.rotateSpeed = scientific ? 0.50 : 0.44;"""
+          assert old in s
+          s = s.replace(old, new, 1)
+
+          p.write_text(s)
+          PY
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
+      - name: Commit repair
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.js
+          if git diff --cached --quiet; then
+            echo 'No changes to commit'
+            exit 0
+          fi
+          git commit -m 'fix(v3): make drag navigation deterministic'
+          git push origin HEAD:main
