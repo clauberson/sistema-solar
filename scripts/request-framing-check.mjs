@@ -15,7 +15,12 @@ if (!['http:', 'https:'].includes(target.protocol)) {
 
 const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
 const host = target.hostname;
-const requestPath = target.pathname || '/';
+const requestPath = `${target.pathname || '/'}${target.search || ''}`;
+
+const controlProbe = {
+  name: 'well-formed control request',
+  request: `GET ${requestPath} HTTP/1.1\r\nHost: ${target.host}\r\nConnection: close\r\n\r\n`
+};
 
 const probes = [
   {
@@ -51,8 +56,26 @@ function runProbe(probe) {
   });
 }
 
+console.log(`Authorized request-framing precheck: ${target.origin}${requestPath}`);
+
+let control;
+try {
+  control = await runProbe(controlProbe);
+} catch (error) {
+  console.error(`FAIL - ${controlProbe.name}: ${error.message}`);
+  console.error('O alvo precisa responder a uma requisição GET bem formada antes dos probes de framing.');
+  process.exit(1);
+}
+
+const controlSucceeded = control.status >= 200 && control.status < 400;
+console.log(`${controlSucceeded ? 'PASS' : 'FAIL'} - ${controlProbe.name}: ${control.firstLine}`);
+if (!controlSucceeded) {
+  console.error('Precheck abortado: escolha uma rota autorizada que responda 2xx/3xx ao controle.');
+  console.error('Isso evita interpretar 401/403/404/429 genéricos como evidência de rejeição de framing.');
+  process.exit(1);
+}
+
 let failures = 0;
-console.log(`Authorized request-framing precheck: ${target.origin}`);
 for (const probe of probes) {
   try {
     const result = await runProbe(probe);
