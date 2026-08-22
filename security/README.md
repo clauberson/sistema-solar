@@ -20,7 +20,7 @@ Implemented items from the security review:
    - `/api/horizons`: GET/OPTIONS only, strict query schema, target allowlist, ISO UTC date validation, rate limiting and sanitized errors.
    - Unknown `/api/*` endpoints return JSON 404.
    - Static content: GET/HEAD only.
-   - Ambiguous CL/TE framing and request bodies on bodyless methods are rejected.
+   - Ambiguous CL/TE framing and request bodies on bodyless methods are rejected using both parsed and raw request headers.
    - Header count/size and timeout limits are set on the Node HTTP server.
 
 7. **Stack-aware Deep Eye profile**
@@ -31,11 +31,42 @@ Implemented items from the security review:
 8. **Request-smuggling retest path**
    - The application rejects ambiguous request framing itself.
    - `scripts/request-framing-check.mjs` performs a non-desynchronizing precheck against an authorized target.
+   - The precheck requires a successful 2xx/3xx control request before accepting probe rejections, preventing generic 401/403/404/429 responses from producing a false green result.
    - A conclusive smuggling assessment must still be run through the real CDN/reverse-proxy/backend chain.
 
 9. **Host ports separated from application findings**
    - Deep Eye application profiles remove `port_scanner` and reconnaissance `port_scanning`.
    - `scripts/host-network-audit.mjs` audits the previously reported host ports separately.
+
+## Rate limiting deployment modes
+
+The safe default is application-level limiting:
+
+```bash
+npm start
+```
+
+This is equivalent to:
+
+```bash
+RATE_LIMIT_MODE=direct npm start
+```
+
+Use `edge` only when a CDN/reverse proxy already enforces an equivalent or stricter rate limit for `/api/horizons`:
+
+```bash
+RATE_LIMIT_MODE=edge npm start
+```
+
+If the Node process itself must rate-limit individual clients behind a trusted reverse proxy, declare the proxy addresses explicitly:
+
+```bash
+RATE_LIMIT_MODE=trusted-proxy \
+TRUSTED_PROXY_IPS=10.0.0.10,10.0.0.11 \
+npm start
+```
+
+`X-Forwarded-For` is only trusted when the immediate peer address is present in `TRUSTED_PROXY_IPS`. Never enable `trusted-proxy` with an empty or broad/unverified proxy list.
 
 ## Generate Deep Eye profiles
 
@@ -90,16 +121,18 @@ Do not use wildcards or reflect the incoming `Origin` header.
 Local:
 
 ```bash
-npm run security:request-framing -- http://localhost:5173
+npm run security:request-framing -- http://localhost:5173/
 ```
 
 Authorized production proxy:
 
 ```bash
-npm run security:request-framing -- https://solar.example.com
+npm run security:request-framing -- https://solar.example.com/
 ```
 
-Expected result: malformed CL/TE requests receive a 4xx response or are closed by the edge. This is a gate, not a full proof that every proxy/backend parsing differential is impossible.
+Choose a path that normally returns 2xx/3xx to a well-formed GET. The script first verifies this control response; only then are malformed CL/TE probes evaluated. Expected probe result: a 4xx response or a clean edge-side close/reset.
+
+This is a gate, not a full proof that every proxy/backend parsing differential is impossible.
 
 ## Host network audit
 
@@ -126,7 +159,8 @@ Then verify at minimum:
 curl -i http://localhost:5173/.env
 curl -i http://localhost:5173/phpmyadmin
 curl -i http://localhost:5173/api/docs
+curl -i http://localhost:5173/src/backup.sql
 curl -i -H 'Origin: https://evil.localhost' 'http://localhost:5173/api/horizons?target=earth&date=2026-08-21T21:00:00.000Z'
 ```
 
-Expected: the three fake paths return 404 and the untrusted CORS origin returns 403.
+Expected: the fake/sensitive paths return 404 and the untrusted CORS origin returns 403.
