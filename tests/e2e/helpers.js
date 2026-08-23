@@ -1,0 +1,109 @@
+// A WebGL canvas created without preserveDrawingBuffer is cleared right after
+// compositing, so reading it back with drawImage/toDataURL yields solid black
+// even when the scene rendered correctly. Everything here therefore goes
+// through page.screenshot(), which captures the composited frame, and decodes
+// the resulting PNG inside the page.
+
+/** Screenshot the scene element and return its raw PNG bytes. */
+export async function shootScene(page) {
+  return page.locator('#scene').screenshot();
+}
+
+/** Decode a PNG in-page and summarise how much of it is actually drawn. */
+export async function describeFrame(page, png) {
+  return page.evaluate(async (bytes) => {
+    const blob = new Blob([new Uint8Array(bytes)], { type: 'image/png' });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+
+    const palette = new Set();
+    let lit = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (r + g + b > 40) lit++;
+      palette.add(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+    }
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      colors: palette.size,
+      litPct: +((100 * lit) / (bitmap.width * bitmap.height)).toFixed(3)
+    };
+  }, Array.from(png));
+}
+
+/**
+ * Diff two frames. `bbox` is the decisive part for the asteroid belt: if the
+ * per-frame position loop ever collapses every body onto one point, the pixels
+ * still change but the bounding box shrinks to almost nothing.
+ */
+export async function diffFrames(page, pngA, pngB) {
+  return page.evaluate(async ([a, b]) => {
+    const decode = async (bytes) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      return { data: ctx.getImageData(0, 0, bitmap.width, bitmap.height).data, w: bitmap.width, h: bitmap.height };
+    };
+    const A = await decode(a);
+    const B = await decode(b);
+
+    let changed = 0;
+    let brighter = 0;
+    let minRow = Infinity; let maxRow = -1;
+    let minCol = Infinity; let maxCol = -1;
+
+    for (let i = 0, px = 0; i < A.data.length; i += 4, px++) {
+      const delta = Math.abs(A.data[i] - B.data[i])
+        + Math.abs(A.data[i + 1] - B.data[i + 1])
+        + Math.abs(A.data[i + 2] - B.data[i + 2]);
+      if (delta <= 18) continue;
+      changed++;
+      if (B.data[i] + B.data[i + 1] + B.data[i + 2] > A.data[i] + A.data[i + 1] + A.data[i + 2]) brighter++;
+      const row = Math.floor(px / A.w);
+      const col = px % A.w;
+      if (row < minRow) minRow = row;
+      if (row > maxRow) maxRow = row;
+      if (col < minCol) minCol = col;
+      if (col > maxCol) maxCol = col;
+    }
+
+    return {
+      changedPx: changed,
+      brighterPct: changed ? +((100 * brighter) / changed).toFixed(1) : 0,
+      spreadRows: maxRow < 0 ? 0 : maxRow - minRow,
+      spreadCols: maxCol < 0 ? 0 : maxCol - minCol
+    };
+  }, [Array.from(pngA), Array.from(pngB)]);
+}
+
+/** Wait for the scene to exist and give the render loop time to settle. */
+export async function waitForScene(page) {
+  await page.waitForSelector('#scene canvas', { state: 'attached' });
+  await page.waitForFunction(() => {
+    const c = document.querySelector('#scene canvas');
+    return c && c.width > 0 && c.height > 0;
+  });
+  await page.waitForTimeout(2500);
+}
+
+/** Collect console errors, page exceptions and failed requests for a test. */
+export function collectErrors(page) {
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('requestfailed', (r) => {
+    // Navigations aborted by the test teardown are not app failures.
+    const reason = r.failure()?.errorText || '';
+    if (!reason.includes('ERR_ABORTED')) errors.push(`requestfailed: ${r.url()} ${reason}`);
+  });
+  return errors;
+}

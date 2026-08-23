@@ -9,13 +9,20 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+const isScript = (name) => name.endsWith('.js') || name.endsWith('.mjs');
+
+const inDir = (...segments) => {
+  const dir = join(root, ...segments);
+  return readdirSync(dir).filter(isScript).sort().map((name) => join(dir, name));
+};
+
 const files = [
   join(root, 'server.mjs'),
   join(root, 'server.test.js'),
-  ...readdirSync(join(root, 'src'))
-    .filter((name) => name.endsWith('.js') || name.endsWith('.mjs'))
-    .sort()
-    .map((name) => join(root, 'src', name))
+  join(root, 'playwright.config.js'),
+  ...inDir('src'),
+  ...inDir('scripts'),
+  ...inDir('tests', 'e2e')
 ];
 
 let failed = 0;

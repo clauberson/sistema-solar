@@ -47,10 +47,21 @@ Veja `.env.example`. As principais são `PORT` (padrão `5173`) e `HOST` (padrã
 ## Testes e validação
 
 ```bash
-npm test
-npm run check
-npm run build
+npm test        # testes unitários (Node test runner)
+npm run check   # verificação de sintaxe de todos os arquivos-fonte
+npm run build   # build de produção
 ```
+
+### Smoke test da cena 3D
+
+```bash
+npx playwright install chromium   # uma vez
+npm run test:e2e
+```
+
+Sobe o build de produção e dirige um Chromium headless contra a cena real. Cobre: a cena renderizar de fato (e não um canvas vazio), o cinturão de asteroides desenhar 2.200 corpos distribuídos, seleção de corpo, modo científico, redimensionamento, avanço/pausa do tempo, o atalho Esc e o ciclo de perda/restauração do contexto WebGL.
+
+O WebGL roda por SwiftShader (rasterização por software), então os quadros são bem mais lentos que em hardware real — os timeouts da suíte são dimensionados para isso e não refletem a performance da aplicação.
 
 ## Produção
 
