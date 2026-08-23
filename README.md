@@ -31,7 +31,7 @@ O vetor retornado é heliocêntrico, referência eclíptica J2000/ICRF, em UA e 
 
 ## Executar
 
-Requer Node.js 22.9+ (os scripts `dev`/`start` usam `--env-file-if-exists`, adicionado nessa versão).
+Requer Node.js 22.12+ — o piso vem do Vite 7 (`^20.19.0 || >=22.12.0`); os scripts `dev`/`start` também dependem de `--env-file-if-exists`, adicionado no 22.9.0.
 
 ```bash
 npm install
