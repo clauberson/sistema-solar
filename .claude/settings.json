@@ -7,25 +7,7 @@
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
       "Bash(node -e \"console.log\\('vite engines:', JSON.stringify\\(require\\('./node_modules/vite/package.json'\\).engines\\)\\)\")",
-      "Bash(git commit -q -m ' *)",
-      "Bash(gh repo *)",
-      "Bash(gh issue *)",
-      "Bash(gh label *)",
-      "Bash(gh api *)",
-      "Bash(bash /tmp/claude-1000/-home-caio-Projetos-sistema-solar/530cfdee-329a-44bb-b7cc-6e0673f4749e/scratchpad/issues-p0.sh)",
-      "Bash(bash /tmp/claude-1000/-home-caio-Projetos-sistema-solar/530cfdee-329a-44bb-b7cc-6e0673f4749e/scratchpad/issues-p1.sh)",
-      "Bash(bash /tmp/claude-1000/-home-caio-Projetos-sistema-solar/530cfdee-329a-44bb-b7cc-6e0673f4749e/scratchpad/issues-p2.sh)",
-      "Bash(bash /tmp/claude-1000/-home-caio-Projetos-sistema-solar/530cfdee-329a-44bb-b7cc-6e0673f4749e/scratchpad/issues-p4.sh)",
-      "Bash(sort -n -k1)",
-      "Bash(node -e \"console.log\\('@playwright/test:', require\\('./node_modules/@playwright/test/package.json'\\).version\\)\")",
-      "Read(//home/caio/.cache/ms-playwright/**)",
-      "Bash(node .pw-tmp/perf.mjs)",
-      "Bash(lsof -ti:5189 -sTCP:LISTEN)",
-      "Bash(xargs -r kill)",
-      "Bash(cp .pw-tmp/shots/*.png /tmp/claude-1000/-home-caio-Projetos-sistema-solar/e2ad8d6c-417c-4721-9e58-e0006833bb17/scratchpad/validacao-3d/)",
-      "Bash(git stash *)",
-      "Bash(npm ls *)",
-      "Bash(npx playwright *)"
+      "Bash(git commit -q -m ' *)"
     ]
   }
 }

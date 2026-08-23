@@ -17,7 +17,12 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['list'], ['github']] : [['list']],
+  // The html reporter is what actually creates playwright-report/, which the
+  // CI job uploads on failure; without it that upload would find nothing.
+  // open:'never' keeps it from trying to launch a browser on the runner.
+  reporter: process.env.CI
+    ? [['list'], ['github'], ['html', { open: 'never' }]]
+    : [['list']],
   use: {
     baseURL: BASE_URL,
     viewport: { width: 1280, height: 800 },

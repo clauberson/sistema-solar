@@ -9,7 +9,11 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const DIST = join(ROOT, 'dist');
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || '127.0.0.1';
-const IS_PROD = process.env.NODE_ENV === 'production';
+// The --prod flag exists because `NODE_ENV=production node ...` is POSIX-only:
+// cmd.exe reads the assignment as the program name, so the npm script would
+// fail outright on Windows. The env var is still honoured for deploy platforms
+// that set it.
+const IS_PROD = process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
 const HORIZONS_URL = 'https://ssd.jpl.nasa.gov/api/horizons.api';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 5000;

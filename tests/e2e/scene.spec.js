@@ -1,10 +1,20 @@
 import { expect, test } from '@playwright/test';
-import { collectErrors, describeFrame, diffFrames, shootScene, waitForScene } from './helpers.js';
+import {
+  collectErrors,
+  describeFrame,
+  diffFrames,
+  instrumentPointDraws,
+  samplePointDraws,
+  shootScene,
+  waitForScene
+} from './helpers.js';
 
 let errors;
 
 test.beforeEach(async ({ page }) => {
   errors = collectErrors(page);
+  // Must be installed before the first navigation to catch every draw call.
+  await instrumentPointDraws(page);
   await page.goto('/');
   await waitForScene(page);
 });
@@ -49,6 +59,14 @@ test('o cinturão de asteroides desenha 2200 corpos distribuídos, não colapsad
   await page.locator('#beltToggle').check();
   await page.waitForTimeout(1200);
   const on = await shootScene(page);
+
+  // Pixel coverage alone cannot tell 2200 bodies from 200: a reduced belt
+  // would still light plenty of pixels across the annulus. Instrumenting the
+  // gl.POINTS draw calls asserts the count actually submitted to the GPU.
+  // The other POINTS draw in the scene is the 3600-star backdrop.
+  const pointDraws = await samplePointDraws(page);
+  expect(pointDraws, `contagens de gl.POINTS observadas: ${pointDraws}`).toContain(2200);
+  expect(pointDraws).toContain(3600);
 
   const diff = await diffFrames(page, off, on);
 

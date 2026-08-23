@@ -110,6 +110,37 @@ export async function diffFrames(page, pngA, pngB) {
   }, [Array.from(pngA), Array.from(pngB)]);
 }
 
+/**
+ * Record how many vertices each gl.POINTS draw call submits.
+ *
+ * Must be installed before the page loads. This instruments the GPU boundary
+ * rather than reaching into Three.js, so it needs no test hook in production
+ * code and measures what is actually drawn rather than what was configured.
+ */
+export async function instrumentPointDraws(page) {
+  await page.addInitScript(() => {
+    window.__pointDraws = [];
+    const patch = (proto) => {
+      if (!proto || typeof proto.drawArrays !== 'function') return;
+      const original = proto.drawArrays;
+      proto.drawArrays = function patched(mode, first, count) {
+        // 0x0000 is gl.POINTS in both WebGL 1 and 2.
+        if (mode === 0x0000) window.__pointDraws.push(count);
+        return original.call(this, mode, first, count);
+      };
+    };
+    patch(window.WebGLRenderingContext?.prototype);
+    patch(window.WebGL2RenderingContext?.prototype);
+  });
+}
+
+/** Clear the recorded draws, let a few frames run, and return what was drawn. */
+export async function samplePointDraws(page, settleMs = 1500) {
+  await page.evaluate(() => { window.__pointDraws = []; });
+  await page.waitForTimeout(settleMs);
+  return page.evaluate(() => [...new Set(window.__pointDraws)].sort((a, b) => a - b));
+}
+
 /** Wait for the scene to exist and give the render loop time to settle. */
 export async function waitForScene(page) {
   await page.waitForSelector('#scene canvas', { state: 'attached' });
