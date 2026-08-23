@@ -14,7 +14,10 @@ if (!['http:', 'https:'].includes(target.protocol)) {
 }
 
 const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
-const host = target.hostname;
+// URL.hostname keeps the brackets around an IPv6 literal ('[::1]'), which
+// net/tls.connect would try to resolve as a DNS name. Connect to the bare
+// address; the Host header keeps using target.host, brackets and all.
+const host = target.hostname.replace(/^\[(.+)\]$/, '$1');
 const requestPath = `${target.pathname || '/'}${target.search || ''}`;
 
 const controlProbe = {
@@ -37,7 +40,9 @@ function runProbe(probe) {
   return new Promise((resolvePromise, reject) => {
     const chunks = [];
     let transportError = null;
-    const options = { host, port, servername: host, rejectUnauthorized: true };
+    // SNI carries a DNS name only, never an IP literal (RFC 6066).
+    const options = { host, port, rejectUnauthorized: true };
+    if (!net.isIP(host)) options.servername = host;
     const socket = target.protocol === 'https:' ? tls.connect(options) : net.connect({ host, port });
     socket.setTimeout(7000);
     socket.on('connect', () => socket.write(probe.request));

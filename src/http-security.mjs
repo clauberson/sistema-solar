@@ -161,13 +161,27 @@ export function validateHorizonsSearchParams(searchParams) {
   const target = searchParams.get('target') || '';
   const rawDate = searchParams.get('date') || '';
   if (!/^[a-z0-9_-]{1,32}$/i.test(target)) return { ok: false, error: 'Target inválido.' };
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(rawDate)) {
-    return { ok: false, error: 'Date deve estar em formato ISO UTC.' };
-  }
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/.exec(rawDate);
+  if (!parts) return { ok: false, error: 'Date deve estar em formato ISO UTC.' };
   const date = new Date(rawDate);
   if (Number.isNaN(date.getTime())) return { ok: false, error: 'Data inválida.' };
-  const year = date.getUTCFullYear();
-  if (year < 1600 || year > 2500) return { ok: false, error: 'A integração Horizons aceita datas entre 1600 e 2500.' };
+
+  // Some out-of-range values roll over instead of producing NaN: 2025-02-29
+  // becomes 2025-03-01 and hour 24 becomes the next midnight. Querying Horizons
+  // for a different instant than the caller asked for would silently return the
+  // wrong ephemeris, so require the parsed instant to match what was submitted.
+  const [, year, month, day, hour, minute, second, millisecond] = parts;
+  const rolledOver = date.getUTCFullYear() !== Number(year)
+    || date.getUTCMonth() + 1 !== Number(month)
+    || date.getUTCDate() !== Number(day)
+    || date.getUTCHours() !== Number(hour)
+    || date.getUTCMinutes() !== Number(minute)
+    || date.getUTCSeconds() !== Number(second)
+    || date.getUTCMilliseconds() !== Number(millisecond || 0);
+  if (rolledOver) return { ok: false, error: 'Data inválida.' };
+  if (Number(year) < 1600 || Number(year) > 2500) {
+    return { ok: false, error: 'A integração Horizons aceita datas entre 1600 e 2500.' };
+  }
   return { ok: true, target, date };
 }
 

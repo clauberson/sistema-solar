@@ -95,6 +95,21 @@ test('valida parâmetros Horizons de forma estrita', () => {
   assert.equal(validateHorizonsSearchParams(duplicate).ok, false);
 });
 
+test('rejeita datas que o JS normaliza para outro instante', () => {
+  const build = (date) => new URLSearchParams({ target: 'mars', date });
+
+  // 2025 não é bissexto: o JS transformaria isso em 2025-03-01 sem gerar NaN.
+  assert.equal(validateHorizonsSearchParams(build('2025-02-29T00:00:00Z')).ok, false);
+  assert.equal(validateHorizonsSearchParams(build('2024-02-30T00:00:00Z')).ok, false);
+  // Hora 24 é aceita pelo ISO 8601 e vira a meia-noite seguinte.
+  assert.equal(validateHorizonsSearchParams(build('2025-01-01T24:00:00Z')).ok, false);
+
+  // Datas equivalentes válidas continuam passando, inclusive 29/02 bissexto.
+  assert.equal(validateHorizonsSearchParams(build('2024-02-29T00:00:00Z')).ok, true);
+  assert.equal(validateHorizonsSearchParams(build('2025-03-01T00:00:00Z')).ok, true);
+  assert.equal(validateHorizonsSearchParams(build('2025-06-15T12:30:45.500Z')).ok, true);
+});
+
 test('canonicaliza IPv6 antes de comparar proxies confiáveis', () => {
   assert.equal(normalizeIpAddress('2001:0db8:0:0:0:0:0:1'), '2001:db8::1');
   assert.equal(normalizeIpAddress('2001:db8::1'), '2001:db8::1');
