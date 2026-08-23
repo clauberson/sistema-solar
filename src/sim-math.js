@@ -5,7 +5,11 @@ export function visualDistance(au) {
   return 8 + 11 * Math.log2(1 + Math.max(au, 0));
 }
 
-export function sliderToDaysPerSecond(value, maxDaysPerSecond = 120, minDaysPerSecond = 0.25) {
+// Bounds are required rather than defaulted: they are simulation tuning
+// values that belong next to the code that owns them (main.js), not hidden
+// as defaults in a shared util where a change would be invisible at the
+// call site and silently pass the tests.
+export function sliderToDaysPerSecond(value, minDaysPerSecond, maxDaysPerSecond) {
   const min = Math.log(minDaysPerSecond);
   const max = Math.log(maxDaysPerSecond);
   return Math.exp(min + (max - min) * (value / 100));

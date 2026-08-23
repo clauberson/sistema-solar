@@ -31,8 +31,16 @@ test('parseVector rejects a response without a vector table', () => {
 });
 
 test('parseVector rejects non-finite coordinates', () => {
-  const result = ['$$SOE', ' X = NaN Y = 1.0 Z = 1.0', '$$EOE'].join('\n');
-  assert.throws(() => parseVector(result));
+  // 1E999 matches the coordinate regex but Number()s to Infinity, so this
+  // actually reaches the isFinite guard. A literal like NaN would fail the
+  // regex first and throw the wrong error.
+  const result = ['$$SOE', ' X = 1E999 Y = 1.0 Z = 1.0', '$$EOE'].join('\n');
+  assert.throws(() => parseVector(result), /coordenadas inválidas/);
+});
+
+test('parseVector rejects a table whose XYZ line is unparseable', () => {
+  const result = ['$$SOE', ' X = ? Y = ? Z = ?', '$$EOE'].join('\n');
+  assert.throws(() => parseVector(result), /interpretar o vetor XYZ/);
 });
 
 test('resolveDistPath keeps normal paths inside dist/', () => {

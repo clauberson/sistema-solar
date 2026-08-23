@@ -1,6 +1,6 @@
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, sep } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HORIZONS_TARGETS } from './src/data.js';
 
@@ -66,19 +66,38 @@ export function parseVector(result) {
 // Bounded fixed-window limiter keyed by direct socket address. This process
 // does not sit behind a trusted reverse proxy by default, so X-Forwarded-For
 // is deliberately never trusted here (trivially spoofable otherwise).
+function evictExpiredBuckets(now) {
+  let evicted = 0;
+  for (const [key, bucket] of rateLimitBuckets) {
+    if (now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
+      rateLimitBuckets.delete(key);
+      evicted++;
+    }
+  }
+  return evicted;
+}
+
 function isRateLimited(identity) {
   const now = Date.now();
   const bucket = rateLimitBuckets.get(identity);
-  if (!bucket || now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
-    if (!bucket && rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
-      const oldestKey = rateLimitBuckets.keys().next().value;
-      if (oldestKey !== undefined) rateLimitBuckets.delete(oldestKey);
-    }
-    rateLimitBuckets.set(identity, { windowStart: now, count: 1 });
-    return false;
+  if (bucket && now - bucket.windowStart < RATE_LIMIT_WINDOW_MS) {
+    bucket.count += 1;
+    return bucket.count > RATE_LIMIT_MAX_REQUESTS;
   }
-  bucket.count += 1;
-  return bucket.count > RATE_LIMIT_MAX_REQUESTS;
+
+  if (!bucket && rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+    // Only expired buckets may be reclaimed. Evicting by insertion order would
+    // let a client rotating source addresses (an IPv6 /64 is enough) push out
+    // its own still-throttled bucket and reset its window at will.
+    if (evictExpiredBuckets(now) === 0) {
+      // Table full of live buckets: refuse new identities rather than evict a
+      // throttled one. Fails closed, so the cap cannot be bypassed.
+      return true;
+    }
+  }
+
+  rateLimitBuckets.set(identity, { windowStart: now, count: 1 });
+  return false;
 }
 
 function pruneCache() {
@@ -112,7 +131,7 @@ async function queryHorizons(targetKey, date) {
   if (existing && Date.now() - existing.cachedAt < CACHE_TTL_MS) return { ...existing.value, cached: true };
 
   if (queueLength >= MAX_QUEUE_LENGTH) {
-    throw Object.assign(new Error('Muitas consultas pendentes ao JPL Horizons no momento.'), { status: 503 });
+    throw Object.assign(new Error('Muitas consultas pendentes ao JPL Horizons no momento. Tente novamente em instantes.'), { status: 503, expose: true });
   }
   queueLength++;
 
@@ -187,7 +206,15 @@ async function handleApi(req, res, url, clientIdentity) {
     sendJson(res, 200, await queryHorizons(target, date));
   } catch (error) {
     const status = Number(error.status) || (error.name === 'AbortError' ? 504 : 502);
-    const message = error.name === 'AbortError' ? 'Timeout ao consultar o JPL Horizons.' : status < 500 ? error.message : 'Falha ao consultar o JPL Horizons.';
+    // Sanitize what the client sees, but never lose the cause: without this
+    // log an operator cannot tell a queue overflow from an upstream rejection
+    // from an API version bump.
+    if (status >= 500) console.error(`[horizons] ${target} ${date.toISOString()} -> ${status}:`, error);
+    const message = error.name === 'AbortError'
+      ? 'Timeout ao consultar o JPL Horizons.'
+      : status < 500 || error.expose
+        ? error.message
+        : 'Falha ao consultar o JPL Horizons.';
     sendJson(res, status, { error: message });
   }
   return true;
@@ -207,6 +234,18 @@ export function resolveDistPath(pathname) {
   return file;
 }
 
+// Lexical containment (resolveDistPath) is not enough on its own: stat/readFile
+// follow symlinks, so a link inside dist/ could otherwise serve any file on the
+// host. Resolve the real path and re-check that it is still inside DIST.
+async function readDistFile(file) {
+  const meta = await stat(file);
+  const target = meta.isDirectory() ? join(file, 'index.html') : file;
+  const real = await realpath(target);
+  const distPrefix = DIST.endsWith(sep) ? DIST : `${DIST}${sep}`;
+  if (real !== DIST && !real.startsWith(distPrefix)) return null;
+  return { path: real, content: await readFile(real) };
+}
+
 async function serveStatic(req, res, url) {
   const requestedPath = url.pathname === '/' ? '/index.html' : url.pathname;
   const file = resolveDistPath(requestedPath);
@@ -215,26 +254,44 @@ async function serveStatic(req, res, url) {
     return;
   }
 
+  let found = null;
   try {
-    const meta = await stat(file);
-    const resolved = meta.isDirectory() ? join(file, 'index.html') : file;
-    const content = await readFile(resolved);
-    const isHtml = extname(resolved) === '.html';
-    res.writeHead(200, {
-      'Content-Type': mime[extname(resolved)] || 'application/octet-stream',
-      'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
-      ...securityHeaders()
-    });
-    res.end(content);
+    found = await readDistFile(file);
   } catch {
-    sendText(res, 404, 'Não encontrado.');
+    found = null;
   }
+
+  if (!found) {
+    // A missing index.html means the build was never run — by far the most
+    // likely first-run mistake, and worth saying so instead of a bare 404.
+    if (requestedPath === '/index.html') {
+      sendText(res, 503, 'Build não encontrado. Execute npm run build.');
+      return;
+    }
+    sendText(res, 404, 'Não encontrado.');
+    return;
+  }
+
+  // Response writes stay outside the try above: a failure here (client aborted
+  // mid-write) must not fall into a handler that writes headers a second time.
+  const isHtml = extname(found.path) === '.html';
+  res.writeHead(200, {
+    'Content-Type': mime[extname(found.path)] || 'application/octet-stream',
+    'Content-Length': String(found.content.length),
+    'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
+    ...securityHeaders()
+  });
+  res.end(found.content);
 }
 
 // Guards process-level side effects (starting Vite, binding a port, installing
 // signal handlers) so this module can be imported from tests without
 // spinning up a real server.
-const isMainModule = import.meta.url === `file://${process.argv[1]}`;
+// fileURLToPath (not string concatenation) because import.meta.url is
+// percent-encoded: a path containing a space or an accent would otherwise
+// never match argv[1], and the server would silently start nothing.
+const isMainModule = process.argv[1] !== undefined
+  && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
 if (isMainModule) {
   let vite;
@@ -243,7 +300,7 @@ if (isMainModule) {
     vite = await createServer({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' });
   }
 
-  const server = http.createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
     let url;
     try {
       url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -262,23 +319,42 @@ if (isMainModule) {
       return;
     }
     await serveStatic(req, res, url);
+  };
+
+  // Per-request boundary: an unexpected throw becomes a 500 for that one
+  // client instead of an unhandled rejection. This is the actual fix for
+  // request-scoped faults; the process handlers below are only a last resort.
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      console.error('Erro ao processar requisição:', error);
+      if (res.headersSent) res.destroy();
+      else sendText(res, 500, 'Erro interno.');
+    });
   });
 
   server.requestTimeout = 30_000;
   server.headersTimeout = 20_000;
 
+  let shuttingDown = false;
+  const shutdown = (signal, code = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Recebido ${signal}, encerrando o servidor…`);
+    server.close(() => process.exit(code));
+    setTimeout(() => process.exit(code || 1), 10_000).unref();
+  };
+
+  // Node treats resuming after uncaughtException as undefined behaviour, so
+  // log and let the process die: a supervisor restarting a clean process is
+  // safer than serving traffic from a possibly-corrupt one.
   process.on('uncaughtException', (error) => {
-    console.error('Erro não tratado, mantendo o processo ativo:', error);
+    console.error('Exceção não capturada, encerrando:', error);
+    shutdown('uncaughtException', 1);
   });
   process.on('unhandledRejection', (reason) => {
-    console.error('Rejeição de promise não tratada, mantendo o processo ativo:', reason);
+    console.error('Rejeição de promise não tratada:', reason);
   });
 
-  const shutdown = (signal) => {
-    console.log(`Recebido ${signal}, encerrando o servidor…`);
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(1), 10_000).unref();
-  };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 

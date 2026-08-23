@@ -62,6 +62,8 @@ const ORBIT_REFRESH_MS = 2 * 365.25 * MS_PER_DAY;
 const JPL_EXACT_WINDOW_MS = 90_000;
 const SATELLITE_SCI_LOG_SCALE = 0.55;
 const SATELLITE_VISUAL_LOG_SCALE = 1.25;
+const MIN_CONTINUOUS_DAYS_PER_SECOND = 0.25;
+const MAX_CONTINUOUS_DAYS_PER_SECOND = 120;
 const OVERVIEW_OPTION_VALUE = 'Sistema Solar';
 
 const scene = new THREE.Scene();
@@ -305,7 +307,14 @@ for (const event of HISTORICAL_EVENTS) {
 
 const asteroidSeeds = createAsteroidSeeds(ASTEROID_BELT);
 const asteroidPositions = new Float32Array(ASTEROID_BELT.count * 3);
+// Module-level scratch vectors for the per-frame hot paths. Each is used and
+// consumed within a single loop iteration, never retained.
 const asteroidScratch = new THREE.Vector3();
+const bodyScratch = new THREE.Vector3();
+const cometScratch = new THREE.Vector3();
+const cometAwayScratch = new THREE.Vector3();
+const satelliteScratch = new THREE.Vector3();
+const CONE_UP_AXIS = new THREE.Vector3(0, 1, 0);
 const asteroidGeometry = new THREE.BufferGeometry();
 asteroidGeometry.setAttribute('position', new THREE.BufferAttribute(asteroidPositions, 3));
 const asteroidBelt = new THREE.Points(asteroidGeometry, new THREE.PointsMaterial({
@@ -435,7 +444,9 @@ function updateWells() {
   if (!gravityDeformationEnabled()) return;
   for (let i = 0; i < BODIES.length; i++) {
     const body = BODIES[i];
-    const p = body.key === 'sun' ? new THREE.Vector3() : visualScenePosition(body.positionData);
+    const p = body.key === 'sun'
+      ? bodyScratch.set(0, 0, 0)
+      : visualScenePosition(body.positionData, bodyScratch);
     wellUniforms[i].set(p.x, p.z, body.well, body.soft);
   }
 }
@@ -447,7 +458,9 @@ function updatePrimaryMeshes(deltaSeconds = 0) {
     const radius = primaryRadius(body);
     body.mesh.scale.setScalar(radius);
     body.label.position.set(0, 1 + 0.62 / Math.max(radius, 0.25), 0);
-    const p = body.key === 'sun' ? new THREE.Vector3() : scenePosition(body.positionData);
+    const p = body.key === 'sun'
+      ? bodyScratch.set(0, 0, 0)
+      : scenePosition(body.positionData, bodyScratch);
     if (gravityDeformationEnabled()) {
       if (body.key === 'sun') {
         p.y += surfaceHeightAt(p.x, p.z) + radius * 0.74;
@@ -475,24 +488,25 @@ function satelliteSceneDisplayDistance(sat, parent) {
   });
 }
 
+// Writes into satelliteScratch and returns it; the caller must copy the value
+// before the next call.
 function satelliteScenePosition(sat) {
   const parent = bodyByKey.get(sat.parent);
-  const parentScene = parent.mesh.position.clone();
-  let actualOffset;
+  let offsetX;
+  let offsetY;
+  let offsetZ;
   if (sat.positionData.source === 'jpl') {
-    actualOffset = {
-      x: sat.positionData.x - parent.positionData.x,
-      y: sat.positionData.y - parent.positionData.y,
-      z: sat.positionData.z - parent.positionData.z
-    };
+    offsetX = sat.positionData.x - parent.positionData.x;
+    offsetY = sat.positionData.y - parent.positionData.y;
+    offsetZ = sat.positionData.z - parent.positionData.z;
   } else {
-    actualOffset = sat.positionData.parentOffset;
+    ({ x: offsetX, y: offsetY, z: offsetZ } = sat.positionData.parentOffset);
   }
 
-  const local = new THREE.Vector3(actualOffset.x, actualOffset.z, actualOffset.y);
+  const local = satelliteScratch.set(offsetX, offsetZ, offsetY);
   if (local.lengthSq() < 1e-16) local.set(1, 0, 0);
   local.normalize().multiplyScalar(satelliteSceneDisplayDistance(sat, parent));
-  return parentScene.add(local);
+  return local.add(parent.mesh.position);
 }
 
 function shouldShowSatelliteLabel(sat) {
@@ -515,7 +529,7 @@ function updateSatelliteMeshes() {
 function updateCometMeshes() {
   const sunPosition = bodyByKey.get('sun').mesh.position;
   for (const comet of COMETS) {
-    const p = scenePosition(comet.positionData);
+    const p = scenePosition(comet.positionData, cometScratch);
     if (gravityDeformationEnabled()) p.y += centralSurfaceHeight(p.x, p.z) + 0.25;
     comet.group.position.copy(p);
     comet.group.visible = cometToggle.checked;
@@ -524,9 +538,9 @@ function updateCometMeshes() {
     comet.mesh.scale.setScalar(mode === 'scientific' ? 0.16 : comet.radiusVisual);
     comet.label.position.set(0, 1.6, 0);
 
-    const away = p.clone().sub(sunPosition).normalize();
+    const away = cometAwayScratch.copy(p).sub(sunPosition).normalize();
     comet.tail.position.copy(away).multiplyScalar(3.2);
-    comet.tail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), away);
+    comet.tail.quaternion.setFromUnitVectors(CONE_UP_AXIS, away);
     const heliocentric = Math.max(comet.positionData.distanceAu, 0.2);
     const tailScale = Math.max(0.6, Math.min(2.6, 2.2 / Math.sqrt(heliocentric)));
     comet.tail.scale.setScalar(tailScale);
@@ -582,7 +596,7 @@ function updateAsteroidBelt(force = false) {
 }
 
 function setSpeedFromSlider() {
-  daysPerSecond = sliderToDaysPerSecond(Number(speedRange.value));
+  daysPerSecond = sliderToDaysPerSecond(Number(speedRange.value), MIN_CONTINUOUS_DAYS_PER_SECOND, MAX_CONTINUOUS_DAYS_PER_SECOND);
   speedValue.textContent = formatSpeed(daysPerSecond);
 }
 setSpeedFromSlider();
@@ -598,10 +612,13 @@ function syncDateInput() {
 
 function setSimulationDate(date, { forceOrbits = true } = {}) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
-  // UTC, not local: astronomy.js and the server's /api/horizons range check
-  // both gate on getUTCFullYear(), and this must agree with them regardless
-  // of the viewer's timezone.
-  const year = date.getUTCFullYear();
+  // Local, deliberately: this bound mirrors the datetime-local input's own
+  // min/max attributes (index.html), which the browser interprets in local
+  // time, and stepYears/toDateInputValue work in local time too. Gating on
+  // UTC here would reject dates the input itself advertises as valid.
+  // The server's /api/horizons bound is separately checked in UTC, which is
+  // correct there because it receives an ISO instant on the wire.
+  const year = date.getFullYear();
   if (year < 1600 || year > 2500) return false;
   simDate = date;
   updateBodies();
@@ -1085,33 +1102,49 @@ renderer.domElement.addEventListener('pointercancel', () => {
   visualDragState = null;
 });
 
+let appliedPixelRatio = 0;
 function resize() {
   const width = sceneHost.clientWidth;
   const height = sceneHost.clientHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // setPixelRatio internally re-runs setSize, so only call it when the ratio
+  // actually changed — otherwise every resize reallocates the drawing buffer
+  // twice.
+  const pixelRatio = Math.min(window.devicePixelRatio, 2);
+  if (pixelRatio !== appliedPixelRatio) {
+    appliedPixelRatio = pixelRatio;
+    renderer.setPixelRatio(pixelRatio);
+  }
   camera.aspect = width / Math.max(height, 1);
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, false);
   labelRenderer.setSize(width, height);
 }
-// ResizeObserver reacts to layout changes of #scene itself (e.g. a container
-// resize that isn't a window resize), and also fires on window resizes since
-// #scene fills its parent.
-if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(resize).observe(sceneHost);
-} else {
-  window.addEventListener('resize', resize);
-}
+
+// Both listeners are needed and they cover different events:
+// - ResizeObserver catches layout changes of #scene that aren't window
+//   resizes (a container resize, the HUD collapsing).
+// - window.resize catches a devicePixelRatio change (dragging the window to
+//   a HiDPI monitor), which leaves #scene's CSS size untouched and therefore
+//   never triggers the observer.
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(sceneHost);
+window.addEventListener('resize', resize);
 resize();
 
+let runningBeforeContextLoss = false;
 renderer.domElement.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
+  runningBeforeContextLoss = running;
   running = false;
   pauseButton.textContent = 'Continuar';
   console.warn('Contexto WebGL perdido; simulação pausada até a recuperação.');
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   resize();
+  if (runningBeforeContextLoss) {
+    running = true;
+    pauseButton.textContent = 'Pausar';
+  }
+  console.info('Contexto WebGL restaurado.');
 });
 
 const clock = new THREE.Clock();
@@ -1125,7 +1158,8 @@ function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   if (running) {
     const next = new Date(simDate.getTime() + delta * daysPerSecond * direction * MS_PER_DAY);
-    const year = next.getUTCFullYear();
+    // Same local-time bound as setSimulationDate — see the comment there.
+    const year = next.getFullYear();
     if (year >= 1600 && year <= 2500) {
       simDate = next;
     } else {

@@ -7,9 +7,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "node server.mjs",
+    "dev": "node --env-file-if-exists=.env server.mjs",
     "build": "vite build",
-    "start": "NODE_ENV=production node server.mjs",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env server.mjs",
     "preview": "npm run build && npm run start",
     "test": "node --test server.test.js src/*.test.js",
     "check": "for f in server.mjs src/*.js; do node --check \"$f\" || exit 1; done"

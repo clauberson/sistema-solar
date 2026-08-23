@@ -8,11 +8,13 @@ test('visualDistance grows logarithmically and stays finite near zero', () => {
   assert.ok(Number.isFinite(visualDistance(-5)), 'negative input must clamp, not produce NaN');
 });
 
-test('sliderToDaysPerSecond maps 0..100 to the configured min..max range on a log scale', () => {
-  assert.ok(Math.abs(sliderToDaysPerSecond(0, 120, 0.25) - 0.25) < 1e-9);
-  assert.ok(Math.abs(sliderToDaysPerSecond(100, 120, 0.25) - 120) < 1e-9);
-  const mid = sliderToDaysPerSecond(50, 120, 0.25);
+test('sliderToDaysPerSecond maps 0..100 onto min..max on a log scale', () => {
+  assert.ok(Math.abs(sliderToDaysPerSecond(0, 0.25, 120) - 0.25) < 1e-9);
+  assert.ok(Math.abs(sliderToDaysPerSecond(100, 0.25, 120) - 120) < 1e-9);
+  const mid = sliderToDaysPerSecond(50, 0.25, 120);
   assert.ok(mid > 0.25 && mid < 120);
+  // Log scale, not linear: the midpoint is the geometric mean, well below 60.
+  assert.ok(Math.abs(mid - Math.sqrt(0.25 * 120)) < 1e-9);
 });
 
 test('formatSpeed switches units around 1 day/s', () => {
