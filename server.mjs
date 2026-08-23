@@ -1,6 +1,7 @@
 import http from 'node:http';
+import { realpathSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HORIZONS_TARGETS } from './src/data.js';
 
@@ -287,11 +288,22 @@ async function serveStatic(req, res, url) {
 // Guards process-level side effects (starting Vite, binding a port, installing
 // signal handlers) so this module can be imported from tests without
 // spinning up a real server.
-// fileURLToPath (not string concatenation) because import.meta.url is
-// percent-encoded: a path containing a space or an accent would otherwise
-// never match argv[1], and the server would silently start nothing.
-const isMainModule = process.argv[1] !== undefined
-  && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+//
+// Both sides must be canonicalized before comparing:
+// - fileURLToPath, not string concatenation, because import.meta.url is
+//   percent-encoded (a path with a space or accent would never match).
+// - realpath on argv[1], because Node canonicalizes import.meta.url but leaves
+//   argv[1] as written — launching through a symlink would otherwise compare a
+//   real path against a link path and silently start nothing.
+function isEntryPoint() {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+const isMainModule = isEntryPoint();
 
 if (isMainModule) {
   let vite;
