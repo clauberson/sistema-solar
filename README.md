@@ -31,7 +31,7 @@ O vetor retornado é heliocêntrico, referência eclíptica J2000/ICRF, em UA e 
 
 ## Executar
 
-Requer Node.js 22+.
+Requer Node.js 22.12+ — o piso vem do Vite 7 (`^20.19.0 || >=22.12.0`); os scripts `dev`/`start` também dependem de `--env-file-if-exists`, adicionado no 22.9.0.
 
 ```bash
 npm install
@@ -39,6 +39,10 @@ npm run dev
 ```
 
 O servidor V3 inicia normalmente em `http://localhost:5173` e incorpora o Vite em modo middleware, incluindo o proxy JPL.
+
+### Variáveis de ambiente
+
+Veja `.env.example`. As principais são `PORT` (padrão `5173`) e `HOST` (padrão `127.0.0.1`; use `0.0.0.0` apenas se precisar expor o servidor na rede).
 
 ## Testes e validação
 
@@ -55,7 +59,11 @@ npm run build
 npm start
 ```
 
-`npm start` serve o conteúdo de `dist/` e mantém `/api/horizons` disponível.
+`npm start` serve o conteúdo de `dist/` e mantém `/api/horizons` disponível. O servidor aplica rate limiting por IP em `/api/horizons` (identidade baseada na conexão TCP direta — se for colocado atrás de um proxy reverso, ajuste essa lógica antes de confiar em cabeçalhos como `X-Forwarded-For`).
+
+## Atalhos
+
+- **Esc**: oculta/mostra a interface (HUD), útil para capturas de tela limpas da cena 3D.
 
 ## Arquivos principais
 
@@ -64,6 +72,8 @@ npm start
 - `src/horizons-client.js`: cliente same-origin do frontend.
 - `server.mjs`: proxy controlado para o JPL Horizons e servidor de produção/desenvolvimento.
 - `src/data.js`: corpos, IDs do Horizons e eventos históricos.
+- `src/sim-math.js`: funções puras de escala/velocidade/distância, testadas isoladamente.
+- `src/prng.js`: gerador pseudoaleatório determinístico compartilhado (estrelas e cinturão de asteroides).
 - `src/main.js`: cena Three.js e interação.
 
 ## Limitações científicas intencionais
@@ -73,3 +83,4 @@ npm start
 - A separação visual das luas é ampliada localmente; o painel de dados mantém as coordenadas/dimensões físicas.
 - O cinturão de asteroides é procedural e estatístico, não uma renderização de milhares de efemérides individuais do Horizons.
 - Cometas e luas usam fallback aproximado durante animação contínua; a posição do corpo selecionado pode ser substituída por um vetor Horizons na data sincronizada.
+- O modelo planetário local converte a data diretamente para Data Juliana em UTC, sem aplicar a correção ΔT (UTC → Terrestrial Time, atualmente ~69s e historicamente variável). O erro é pequeno frente às demais aproximações do modelo, mas existe; a sincronização com o JPL Horizons não tem essa limitação.
