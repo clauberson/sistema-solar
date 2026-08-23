@@ -104,10 +104,12 @@ test('canonicaliza IPv6 antes de comparar proxies confiáveis', () => {
 });
 
 test('rate limit permanece ativo por padrão e confia forwarding só de proxy explícito', () => {
-  assert.equal(parseRateLimitMode('', { isProd: true }), 'direct');
-  assert.equal(parseRateLimitMode('', { isProd: false }), 'direct');
-  assert.equal(parseRateLimitMode('edge', { isProd: true }), 'edge');
-  assert.equal(parseRateLimitMode('trusted-proxy', { isProd: true }), 'trusted-proxy');
+  // O padrão seguro é 'direct' em qualquer ambiente; não há variação por NODE_ENV.
+  assert.equal(parseRateLimitMode(''), 'direct');
+  assert.equal(parseRateLimitMode(undefined), 'direct');
+  assert.equal(parseRateLimitMode('edge'), 'edge');
+  assert.equal(parseRateLimitMode('trusted-proxy'), 'trusted-proxy');
+  assert.throws(() => parseRateLimitMode('off'), /RATE_LIMIT_MODE/);
 
   const trusted = parseTrustedProxyAddresses('10.0.0.10, 10.0.0.9, ::ffff:127.0.0.1');
   const proxied = { socket: { remoteAddress: '10.0.0.10' }, headers: { 'x-forwarded-for': '203.0.113.8, 10.0.0.9' } };
@@ -147,6 +149,38 @@ test('rate limiter aplica janela fixa, expira buckets e mantém armazenamento li
   assert.equal(check.bucketCount(), 2);
   assert.equal(check('client', 1200).allowed, true);
   assert.ok(check.bucketCount() <= 2);
+});
+
+test('encher a tabela de buckets não zera o contador de quem já está bloqueado', () => {
+  const check = createFixedWindowLimiter({ limit: 5, windowMs: 60_000, maxBuckets: 10 });
+  const t0 = 1_000_000;
+
+  for (let i = 0; i < 8; i += 1) check('abusador', t0 + i);
+  assert.equal(check('abusador', t0 + 10).allowed, false);
+
+  // Tráfego novo preenche a tabela com buckets vivos. O bucket do abusador é o
+  // mais antigo inserido, então uma política por ordem de inserção o despejaria.
+  for (let i = 0; i < 12; i += 1) check(`cliente-${i}`, t0 + 100 + i);
+
+  assert.equal(check('abusador', t0 + 200).allowed, false);
+  assert.ok(check.bucketCount() <= 10);
+});
+
+test('nega novas identidades quando todos os buckets estão bloqueados em vez de esquecer um', () => {
+  const check = createFixedWindowLimiter({ limit: 1, windowMs: 60_000, maxBuckets: 2 });
+  const t0 = 2_000_000;
+
+  for (const id of ['a', 'b']) {
+    assert.equal(check(id, t0).allowed, true);
+    assert.equal(check(id, t0 + 1).allowed, false);
+  }
+
+  // Tabela cheia e ambos acima do limite: a requisição nova é recusada e
+  // nenhum dos dois contadores existentes é descartado.
+  assert.equal(check('c', t0 + 2).allowed, false);
+  assert.equal(check.bucketCount(), 2);
+  assert.equal(check('a', t0 + 3).allowed, false);
+  assert.equal(check('b', t0 + 4).allowed, false);
 });
 
 test('decodeRequestPath rejeita escapes inválidos e barra invertida', () => {

@@ -68,6 +68,12 @@ npm start
 
 `X-Forwarded-For` is only trusted when the immediate peer address is present in `TRUSTED_PROXY_IPS`. Never enable `trusted-proxy` with an empty or broad/unverified proxy list.
 
+### Caveats
+
+`direct` mode identifies clients by the TCP peer address. If the process is reached over a Unix domain socket (for example `proxy_pass http://unix:/tmp/app.sock`), `remoteAddress` is undefined for every connection, so all clients collapse into a single shared bucket and can exhaust each other's quota. The server logs a `[rate-limit]` warning the first time this happens; in that topology use `trusted-proxy` (with the proxy addresses declared) or `edge`.
+
+Limiting is per-process and in-memory: counters reset on restart and are not shared between instances. Behind a load balancer with several replicas, the effective limit is the configured limit multiplied by the number of processes. Enforce limits at the edge when that matters.
+
 ## Generate Deep Eye profiles
 
 Run from the Deep Eye virtualenv so `PyYAML` is available.

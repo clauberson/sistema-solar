@@ -29,7 +29,7 @@ const MAX_URL_LENGTH = 2048;
 const MAX_HEADER_SIZE = 16 * 1024;
 const MAX_HEADER_COUNT = 64;
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.APP_ORIGIN, { isProd: IS_PROD, port: PORT });
-const RATE_LIMIT_MODE = parseRateLimitMode(process.env.RATE_LIMIT_MODE, { isProd: IS_PROD });
+const RATE_LIMIT_MODE = parseRateLimitMode(process.env.RATE_LIMIT_MODE);
 const TRUSTED_PROXY_ADDRESSES = parseTrustedProxyAddresses(process.env.TRUSTED_PROXY_IPS);
 if (RATE_LIMIT_MODE === 'trusted-proxy' && TRUSTED_PROXY_ADDRESSES.size === 0) {
   throw new Error('RATE_LIMIT_MODE=trusted-proxy exige TRUSTED_PROXY_IPS com os IPs exatos dos proxies confiáveis.');
@@ -38,6 +38,7 @@ const checkApiRateLimit = createFixedWindowLimiter({ limit: 30, windowMs: 60_000
 const cache = new Map();
 let queue = Promise.resolve();
 let lastJplAt = 0;
+let warnedUnidentifiedClient = false;
 
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -203,6 +204,14 @@ async function handleApi(req, res, url) {
     trustedProxies: TRUSTED_PROXY_ADDRESSES
   });
   if (rateIdentity) {
+    if (rateIdentity === 'unknown' && !warnedUnidentifiedClient) {
+      warnedUnidentifiedClient = true;
+      console.warn(
+        '[rate-limit] Conexão sem remoteAddress: todos os clientes dividem um único bucket ' +
+        'e podem receber 429 uns pelos outros. Em proxy via Unix socket use ' +
+        'RATE_LIMIT_MODE=trusted-proxy com TRUSTED_PROXY_IPS, ou RATE_LIMIT_MODE=edge se o proxy já limita.'
+      );
+    }
     const rate = checkApiRateLimit(rateIdentity);
     if (!rate.allowed) {
       const retryAfterSeconds = Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1000));
@@ -327,10 +336,13 @@ const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE }, async (req,
   await serveStatic(req, res, url);
 });
 
-// Keep parser-level header count unlimited so framing headers are never
-// silently truncated before validateRequestEnvelope can inspect them. Byte size
-// remains bounded by maxHeaderSize and count is enforced explicitly above.
-server.maxHeadersCount = 0;
+// Exceeding maxHeadersCount makes the parser reject the connection outright
+// (HPE_HEADER_OVERFLOW) rather than silently dropping the surplus, so a bound
+// here cannot hide a framing header from validateRequestEnvelope. Keep it above
+// MAX_HEADER_COUNT so requests in the 65..128 range still reach the handler and
+// get the specific 431, while anything beyond that is refused before it is
+// fully parsed.
+server.maxHeadersCount = MAX_HEADER_COUNT * 2;
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.keepAliveTimeout = 5_000;

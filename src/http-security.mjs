@@ -10,8 +10,10 @@ const SENSITIVE_EXTENSIONS = new Set([
   '.bak', '.backup', '.old', '.orig', '.sql', '.sqlite', '.sqlite3', '.db', '.log', '.pem', '.key', '.crt', '.p12', '.pfx'
 ]);
 
+// '/node_modules/.vite/' is deliberately absent: it is the one prefix allowed to
+// contain a hidden segment, so isAllowedDevPath handles it ahead of this list.
 const DEV_ALLOWED_PREFIXES = [
-  '/src/', '/node_modules/.vite/', '/@vite/', '/@id/'
+  '/src/', '/@vite/', '/@id/'
 ];
 
 export function decodeRequestPath(pathname) {
@@ -56,7 +58,7 @@ export function isAllowedDevPath(decodedPath) {
   // otherwise valid development prefix.
   if (isSensitivePath(decodedPath)) return false;
 
-  if (DEV_ALLOWED_PREFIXES.some((prefix) => prefix !== '/node_modules/.vite/' && decodedPath.startsWith(prefix))) {
+  if (DEV_ALLOWED_PREFIXES.some((prefix) => decodedPath.startsWith(prefix))) {
     return !segments.some((segment) => segment.startsWith('.'));
   }
   return false;
@@ -96,8 +98,8 @@ export function hasAmbiguousRequestFraming(method, headers = {}, rawHeaders = []
   if (transferEncodingValues.some((value) => value.includes(','))) return true;
 
   // This application exposes no request-body endpoints. Inspect raw headers as
-  // well as req.headers because Node can cap parsed headers via maxHeadersCount
-  // while retaining later framing headers in rawHeaders.
+  // well as req.headers because req.headers collapses repeated fields into a
+  // single joined value, which would hide a duplicated framing header.
   if (['GET', 'HEAD', 'OPTIONS'].includes(normalizedMethod)) {
     if (transferEncodingValues.length) return true;
     if (contentLengthValues.some((value) => value.trim() !== '0')) return true;
@@ -263,12 +265,23 @@ export function createFixedWindowLimiter({
     }
   }
 
-  function enforceBound() {
-    while (buckets.size >= maxBuckets) {
-      const oldest = buckets.keys().next().value;
-      if (oldest === undefined) break;
-      buckets.delete(oldest);
+  // Map iteration follows insertion order, and every bucket expires exactly
+  // windowMs after it is created, so the first entry is both the one closest to
+  // expiring and the one belonging to whoever has been active longest — that is,
+  // the client most likely to be over the limit right now. Evicting it to make
+  // room would hand an active abuser a fresh counter, so only buckets that are
+  // still under the limit may be sacrificed. Callers that get `false` must deny
+  // the request rather than forget a client that is currently being throttled.
+  function makeRoom() {
+    if (buckets.size < maxBuckets) return true;
+    // evictExpired already ran for this call, so every bucket left here is live.
+    for (const [id, bucket] of buckets) {
+      if (bucket.count < limit) {
+        buckets.delete(id);
+        return true;
+      }
     }
+    return false;
   }
 
   function check(key, now = Date.now()) {
@@ -281,7 +294,11 @@ export function createFixedWindowLimiter({
     const existing = buckets.get(id);
     if (!existing || now >= existing.resetAt) {
       if (existing) buckets.delete(id);
-      enforceBound();
+      if (!makeRoom()) {
+        // Every tracked client is already over the limit. Shed this request
+        // instead of dropping one of them to admit a new identity.
+        return { allowed: false, remaining: 0, resetAt: now + windowMs };
+      }
       const next = { count: 1, resetAt: now + windowMs };
       buckets.set(id, next);
       return { allowed: true, remaining: Math.max(0, limit - 1), resetAt: next.resetAt };
