@@ -4,9 +4,34 @@
 // through page.screenshot(), which captures the composited frame, and decodes
 // the resulting PNG inside the page.
 
-/** Screenshot the scene element and return its raw PNG bytes. */
+/**
+ * Screenshot the scene, with the HUD hidden first.
+ *
+ * This isolation is load-bearing, not cosmetic. #scene fills the viewport and
+ * the HUD panels and CSS2D label layer paint over it, so a bounding-box
+ * screenshot taken with the HUD visible carries plenty of colour and lit area
+ * from plain HTML. Measured on this app: with the canvas blanked but the HUD
+ * showing, a frame still reports ~1655 colours and ~18% lit — enough to satisfy
+ * any "did it render" threshold without a single Three.js pixel. With the HUD
+ * hidden the same blank canvas drops to 6 colours and 3.3%, against ~1700 and
+ * ~45% for the real scene.
+ */
 export async function shootScene(page) {
-  return page.locator('#scene').screenshot();
+  const wasHidden = await page.evaluate(() => {
+    const app = document.querySelector('#app');
+    const already = app.classList.contains('hud-hidden');
+    app.classList.add('hud-hidden');
+    return already;
+  });
+  // One frame for the compositor to drop the overlays before capturing.
+  await page.waitForTimeout(250);
+  try {
+    return await page.locator('#scene').screenshot();
+  } finally {
+    if (!wasHidden) {
+      await page.evaluate(() => document.querySelector('#app').classList.remove('hud-hidden'));
+    }
+  }
 }
 
 /** Decode a PNG in-page and summarise how much of it is actually drawn. */

@@ -14,13 +14,15 @@ test.afterEach(() => {
 });
 
 test('a cena 3D renderiza de fato, não apenas um canvas vazio', async ({ page }) => {
+  // shootScene hides the HUD, so what is measured here is the canvas alone.
   const frame = await describeFrame(page, await shootScene(page));
 
-  // A canvas that failed to render comes back as one flat colour. Real content
-  // here means the star field, the gravity mesh, the Sun's glow and the
-  // planets — comfortably more than a handful of distinct colours.
-  expect(frame.colors).toBeGreaterThan(50);
-  expect(frame.litPct).toBeGreaterThan(1);
+  // Measured on this app with the HUD hidden: the real scene (star field,
+  // gravity mesh, the Sun's glow, planets) lands around 1700 colours and 45%
+  // lit, while a blanked canvas falls to 6 colours and 3.3% — the page
+  // background showing through. These thresholds sit far from both.
+  expect(frame.colors).toBeGreaterThan(200);
+  expect(frame.litPct).toBeGreaterThan(15);
 });
 
 test('o HUD é populado pelo JS (o módulo executou até o fim)', async ({ page }) => {
@@ -90,8 +92,10 @@ test('o modo científico troca escala, grade e legenda', async ({ page }) => {
   // The gravity mesh is a visual-mode concept and must be disabled here.
   await expect(page.locator('#gridToggle')).toBeDisabled();
 
+  // Scientific mode measures ~1711 colours with the HUD hidden, against 6 for
+  // a blank canvas, so this stays well clear of a false pass.
   const frame = await describeFrame(page, await shootScene(page));
-  expect(frame.colors).toBeGreaterThan(20);
+  expect(frame.colors).toBeGreaterThan(200);
 });
 
 test('o canvas acompanha o redimensionamento do container', async ({ page }) => {
@@ -167,6 +171,7 @@ test('a simulação retoma após perda e restauração do contexto WebGL', async
   // leave time frozen with no explanation.
   expect(await pauseLabel()).toBe('Pausar');
 
+  // The restored context must be drawing again, not leaving a dead canvas.
   const frame = await describeFrame(page, await shootScene(page));
-  expect(frame.colors).toBeGreaterThan(50);
+  expect(frame.colors).toBeGreaterThan(200);
 });
