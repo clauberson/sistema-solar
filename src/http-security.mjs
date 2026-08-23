@@ -24,13 +24,16 @@ export function decodeRequestPath(pathname) {
   }
 }
 
-export function isSensitivePath(pathname) {
-  const decoded = decodeRequestPath(pathname);
-  if (!decoded) return true;
-  const rawSegments = decoded.toLowerCase().split('/').filter(Boolean);
+// Both functions below expect an already-decoded pathname (i.e. the output of
+// decodeRequestPath). Callers must decode exactly once and pass the result in;
+// decoding here too would re-run decodeURIComponent on already-decoded text,
+// which can throw (and thus over-block) on filenames containing a literal '%'.
+export function isSensitivePath(decodedPath) {
+  if (!decodedPath) return true;
+  const rawSegments = decodedPath.toLowerCase().split('/').filter(Boolean);
   if (rawSegments.some((segment) => segment === '..')) return true;
 
-  const normalized = pathPosix.normalize(decoded).toLowerCase();
+  const normalized = pathPosix.normalize(decodedPath).toLowerCase();
   const segments = normalized.split('/').filter(Boolean);
 
   if (segments.some((segment) => segment.startsWith('.'))) return true;
@@ -40,21 +43,20 @@ export function isSensitivePath(pathname) {
   return false;
 }
 
-export function isAllowedDevPath(pathname) {
-  const decoded = decodeRequestPath(pathname);
-  if (!decoded) return false;
-  if (decoded === '/' || decoded === '/index.html') return true;
-  const segments = decoded.split('/').filter(Boolean);
+export function isAllowedDevPath(decodedPath) {
+  if (!decodedPath) return false;
+  if (decodedPath === '/' || decodedPath === '/index.html') return true;
+  const segments = decodedPath.split('/').filter(Boolean);
   if (segments.some((segment) => segment === '..')) return false;
 
   // Vite owns this hidden cache directory. It is the only hidden-path exception.
-  if (decoded.startsWith('/node_modules/.vite/')) return true;
+  if (decodedPath.startsWith('/node_modules/.vite/')) return true;
 
   // Do not allow sensitive files merely because they live under /src or another
   // otherwise valid development prefix.
-  if (isSensitivePath(decoded)) return false;
+  if (isSensitivePath(decodedPath)) return false;
 
-  if (DEV_ALLOWED_PREFIXES.some((prefix) => prefix !== '/node_modules/.vite/' && decoded.startsWith(prefix))) {
+  if (DEV_ALLOWED_PREFIXES.some((prefix) => prefix !== '/node_modules/.vite/' && decodedPath.startsWith(prefix))) {
     return !segments.some((segment) => segment.startsWith('.'));
   }
   return false;
@@ -171,19 +173,30 @@ export function normalizeIpAddress(value) {
   const raw = String(value || '').trim();
   if (!raw) return null;
 
-  const mappedIpv4 = raw.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
-  if (mappedIpv4) return isIP(mappedIpv4) === 4 ? mappedIpv4 : null;
-
   const family = isIP(raw);
   if (family === 4) return raw;
   if (family !== 6) return null;
 
+  // Route every IPv6 literal through the URL serializer first so dotted-quad
+  // and hex-group forms of the same IPv4-mapped address (e.g. ::ffff:192.0.2.128
+  // vs ::ffff:c000:0280) converge on one canonical hex representation before
+  // we check for the IPv4-mapped prefix, instead of matching the dotted form
+  // as a special case up front and letting the hex form fall through unmapped.
+  let canonical;
   try {
-    const hostname = new URL(`http://[${raw}]/`).hostname;
-    return hostname.slice(1, -1).toLowerCase();
+    canonical = new URL(`http://[${raw}]/`).hostname.slice(1, -1).toLowerCase();
   } catch {
     return null;
   }
+
+  const mapped = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (mapped) {
+    const high = parseInt(mapped[1], 16);
+    const low = parseInt(mapped[2], 16);
+    return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
+  }
+
+  return canonical;
 }
 
 export function parseTrustedProxyAddresses(raw) {

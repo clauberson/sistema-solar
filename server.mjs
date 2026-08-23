@@ -313,7 +313,7 @@ const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE }, async (req,
       sendText(req, res, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
       return;
     }
-    if (!isAllowedDevPath(decodedPath)) {
+    if (!devInternalPath) {
       sendText(req, res, 404, 'Not found');
       return;
     }
@@ -335,8 +335,8 @@ server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.keepAliveTimeout = 5_000;
 
-server.on('clientError', (_error, socket) => {
-  if (!socket.writable) return;
+server.on('clientError', (error, socket) => {
+  if (error.code === 'ECONNRESET' || !socket.writable) return;
   socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 });
 
