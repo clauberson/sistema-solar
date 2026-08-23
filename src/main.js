@@ -5,6 +5,8 @@ import { accuracyForDate, AU_KM, heliocentricPosition, MS_PER_DAY, orbitPoints }
 import { ASTEROID_BELT, BODIES, COMETS, HISTORICAL_EVENTS, SATELLITES } from './data.js';
 import { asteroidPosition, cometPosition, createAsteroidSeeds, satelliteOffset } from './local-ephemeris.js';
 import { fetchHorizonsVector } from './horizons-client.js';
+import { seededRandom } from './prng.js';
+import { formatSpeed, satelliteDisplayDistance, sliderToDaysPerSecond, visualDistance } from './sim-math.js';
 import './style.css';
 
 const $ = (selector) => document.querySelector(selector);
@@ -53,13 +55,14 @@ const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)
 const SCI_AU_SCALE = 5;
 const VISUAL_GRID_SIZE = 156;
 const SCI_GRID_SIZE = 320;
-const MAX_WELLS = 9;
+// Tied directly to BODIES.length: the gravity-well shader has exactly one
+// slot per primary body, so this can never silently drift out of sync.
+const MAX_WELLS = BODIES.length;
 const ORBIT_REFRESH_MS = 2 * 365.25 * MS_PER_DAY;
 const JPL_EXACT_WINDOW_MS = 90_000;
 const SATELLITE_SCI_LOG_SCALE = 0.55;
 const SATELLITE_VISUAL_LOG_SCALE = 1.25;
-const MAX_CONTINUOUS_DAYS_PER_SECOND = 120;
-const visualDistance = (au) => 8 + 11 * Math.log2(1 + Math.max(au, 0));
+const OVERVIEW_OPTION_VALUE = 'Sistema Solar';
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x030207);
@@ -166,14 +169,6 @@ axes.visible = false;
 axes.material.transparent = true;
 axes.material.opacity = 0.55;
 scene.add(axes);
-
-function seededRandom(seedStart = 71337) {
-  let seed = seedStart;
-  return () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-}
 
 function makeStars() {
   const rand = seededRandom();
@@ -310,6 +305,7 @@ for (const event of HISTORICAL_EVENTS) {
 
 const asteroidSeeds = createAsteroidSeeds(ASTEROID_BELT);
 const asteroidPositions = new Float32Array(ASTEROID_BELT.count * 3);
+const asteroidScratch = new THREE.Vector3();
 const asteroidGeometry = new THREE.BufferGeometry();
 asteroidGeometry.setAttribute('position', new THREE.BufferAttribute(asteroidPositions, 3));
 const asteroidBelt = new THREE.Points(asteroidGeometry, new THREE.PointsMaterial({
@@ -344,18 +340,21 @@ function exactOverrideFor(key) {
   return override && Math.abs(simDate.getTime() - override.dateMs) <= JPL_EXACT_WINDOW_MS ? override : null;
 }
 
-function scientificScenePosition(position) {
-  return new THREE.Vector3(position.x * SCI_AU_SCALE, position.z * SCI_AU_SCALE, position.y * SCI_AU_SCALE);
+function scientificScenePosition(position, target = new THREE.Vector3()) {
+  return target.set(position.x * SCI_AU_SCALE, position.z * SCI_AU_SCALE, position.y * SCI_AU_SCALE);
 }
 
-function visualScenePosition(position) {
+function visualScenePosition(position, target = new THREE.Vector3()) {
   const r = Math.max(position.distanceAu ?? Math.hypot(position.x, position.y, position.z), 1e-9);
   const scale = visualDistance(r) / r;
-  return new THREE.Vector3(position.x * scale, position.z * scale, position.y * scale);
+  return target.set(position.x * scale, position.z * scale, position.y * scale);
 }
 
-function scenePosition(position) {
-  return mode === 'scientific' ? scientificScenePosition(position) : visualScenePosition(position);
+// `target`, when provided, is written into and returned instead of allocating
+// a new Vector3 — used by the asteroid belt loop, which calls this thousands
+// of times per frame.
+function scenePosition(position, target) {
+  return mode === 'scientific' ? scientificScenePosition(position, target) : visualScenePosition(position, target);
 }
 
 function gravityDeformationEnabled() {
@@ -466,12 +465,14 @@ function updatePrimaryMeshes(deltaSeconds = 0) {
   sunLight.position.copy(bodyByKey.get('sun').mesh.position);
 }
 
-function satelliteDisplayDistance(sat, parent) {
-  const parentRadius = primaryRadius(parent);
-  const moonRadius = satelliteRadius(sat);
-  const clearance = mode === 'scientific' ? 0.18 : 0.38;
-  const logScale = mode === 'scientific' ? SATELLITE_SCI_LOG_SCALE : SATELLITE_VISUAL_LOG_SCALE;
-  return parentRadius + moonRadius + clearance + Math.log1p(sat.distanceKm / 200_000) * logScale;
+function satelliteSceneDisplayDistance(sat, parent) {
+  return satelliteDisplayDistance({
+    parentRadius: primaryRadius(parent),
+    moonRadius: satelliteRadius(sat),
+    clearance: mode === 'scientific' ? 0.18 : 0.38,
+    distanceKm: sat.distanceKm,
+    logScale: mode === 'scientific' ? SATELLITE_SCI_LOG_SCALE : SATELLITE_VISUAL_LOG_SCALE
+  });
 }
 
 function satelliteScenePosition(sat) {
@@ -490,7 +491,7 @@ function satelliteScenePosition(sat) {
 
   const local = new THREE.Vector3(actualOffset.x, actualOffset.z, actualOffset.y);
   if (local.lengthSq() < 1e-16) local.set(1, 0, 0);
-  local.normalize().multiplyScalar(satelliteDisplayDistance(sat, parent));
+  local.normalize().multiplyScalar(satelliteSceneDisplayDistance(sat, parent));
   return parentScene.add(local);
 }
 
@@ -568,26 +569,16 @@ function updateAsteroidBelt(force = false) {
   if (!force && epochMs === lastBeltEpochMs) return;
   lastBeltEpochMs = epochMs;
 
+  const deformed = gravityDeformationEnabled();
   for (let i = 0; i < asteroidSeeds.length; i++) {
     const p = asteroidPosition(asteroidSeeds[i], simDate);
-    const sceneP = scenePosition({ ...p, distanceAu: Math.hypot(p.x, p.y, p.z) });
-    if (gravityDeformationEnabled()) sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;
+    const sceneP = scenePosition(p, asteroidScratch);
+    if (deformed) sceneP.y += centralSurfaceHeight(sceneP.x, sceneP.z) + 0.1;
     asteroidPositions[i * 3] = sceneP.x;
     asteroidPositions[i * 3 + 1] = sceneP.y;
     asteroidPositions[i * 3 + 2] = sceneP.z;
   }
   asteroidGeometry.attributes.position.needsUpdate = true;
-}
-
-function sliderToDaysPerSecond(value) {
-  const min = Math.log(0.25);
-  const max = Math.log(MAX_CONTINUOUS_DAYS_PER_SECOND);
-  return Math.exp(min + (max - min) * (value / 100));
-}
-
-function formatSpeed(value) {
-  if (value < 1) return `${value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} dia/s`;
-  return `${Math.round(value).toLocaleString('pt-BR')} dias/s`;
 }
 
 function setSpeedFromSlider() {
@@ -607,7 +598,10 @@ function syncDateInput() {
 
 function setSimulationDate(date, { forceOrbits = true } = {}) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
-  const year = date.getFullYear();
+  // UTC, not local: astronomy.js and the server's /api/horizons range check
+  // both gate on getUTCFullYear(), and this must agree with them regardless
+  // of the viewer's timezone.
+  const year = date.getUTCFullYear();
   if (year < 1600 || year > 2500) return false;
   simDate = date;
   updateBodies();
@@ -815,7 +809,7 @@ function positionCameraAtFocus({ preserveOffset = false } = {}) {
 }
 
 function selectBody(name) {
-  if (name === 'Sistema Solar') {
+  if (name === OVERVIEW_OPTION_VALUE) {
     focusedBody = null;
     focusSelect.value = name;
     updateSatelliteMeshes();
@@ -986,7 +980,7 @@ forwardButton.addEventListener('click', () => {
 nowButton.addEventListener('click', () => setSimulationDate(new Date()));
 topViewButton.addEventListener('click', () => {
   focusedBody = null;
-  focusSelect.value = 'Sistema Solar';
+  focusSelect.value = OVERVIEW_OPTION_VALUE;
   lastFocusPosition = null;
   const center = overviewCenter();
   camera.position.set(center.x + 0.01, center.y + (mode === 'scientific' ? 420 : 112), center.z + 0.01);
@@ -1094,13 +1088,31 @@ renderer.domElement.addEventListener('pointercancel', () => {
 function resize() {
   const width = sceneHost.clientWidth;
   const height = sceneHost.clientHeight;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   camera.aspect = width / Math.max(height, 1);
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, false);
   labelRenderer.setSize(width, height);
 }
-window.addEventListener('resize', resize);
+// ResizeObserver reacts to layout changes of #scene itself (e.g. a container
+// resize that isn't a window resize), and also fires on window resizes since
+// #scene fills its parent.
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(resize).observe(sceneHost);
+} else {
+  window.addEventListener('resize', resize);
+}
 resize();
+
+renderer.domElement.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  running = false;
+  pauseButton.textContent = 'Continuar';
+  console.warn('Contexto WebGL perdido; simulação pausada até a recuperação.');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  resize();
+});
 
 const clock = new THREE.Clock();
 setMode('visual');
@@ -1113,7 +1125,7 @@ function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   if (running) {
     const next = new Date(simDate.getTime() + delta * daysPerSecond * direction * MS_PER_DAY);
-    const year = next.getFullYear();
+    const year = next.getUTCFullYear();
     if (year >= 1600 && year <= 2500) {
       simDate = next;
     } else {

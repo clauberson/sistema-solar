@@ -1,4 +1,5 @@
 import { J2000_JD, MS_PER_DAY, julianDate } from './astronomy.js';
+import { seededRandom } from './prng.js';
 
 const DEG = Math.PI / 180;
 const GAUSSIAN_YEAR_DAYS = 365.2568983;
@@ -63,8 +64,7 @@ export function satelliteOffset(satellite, date, kmPerAu = 149_597_870.7) {
 }
 
 export function createAsteroidSeeds(config) {
-  let seed = config.seed;
-  const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const rand = seededRandom(config.seed);
 
   const drawSemimajorAxis = () => {
     for (let attempt = 0; attempt < 40; attempt++) {
