@@ -72,7 +72,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .field > span, .accuracy-row > span, .scale-box > span { color: #bcaecb; font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; }
 .field strong { font-size: 13px; color: #efe6fa; }
 .field select, .field input[type="datetime-local"] { width: 100%; background: rgba(20, 13, 32, 0.94); min-width: 0; }
-.date-field small { color: #8e819b; font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
+.date-field small { color: #bcaecb; font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
 input[type="range"] { width: 100%; accent-color: #a85cff; }
 #app[data-mode="scientific"] input[type="range"] { accent-color: #5f9fc9; }
 .time-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: -3px 0 15px; }
@@ -97,7 +97,7 @@ dl > div { display: grid; grid-template-columns: 82px 1fr; gap: 9px; min-width: 
 dt { color: #8d8099; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
 dd { margin: 0; color: #cdbfd9; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 
-.legend { position: absolute; z-index: 5; left: 22px; bottom: 20px; max-width: min(560px, calc(100vw - 44px)); color: rgba(235, 224, 247, 0.52); font-size: 10px; }
+.legend { position: absolute; z-index: 5; left: 22px; bottom: 20px; max-width: min(560px, calc(100vw - 44px)); color: rgba(235, 224, 247, 0.74); text-shadow: 0 1px 6px #000; font-size: 10px; }
 .legend span { display: inline-flex; gap: 7px; align-items: center; }
 .legend-grid { width: 16px; height: 1px; display: inline-block; background: #c174ff; box-shadow: 0 0 8px #a541ff; }
 .legend-axis { width: 16px; height: 1px; display: inline-block; background: #65a2ca; }
