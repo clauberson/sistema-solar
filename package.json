@@ -9,15 +9,17 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env server.mjs",
     "build": "vite build",
-    "start": "NODE_ENV=production node --env-file-if-exists=.env server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs --prod",
     "preview": "npm run build && npm run start",
     "test": "node --test server.test.js src/*.test.js",
+    "test:e2e": "playwright test",
     "check": "node scripts/check-syntax.mjs"
   },
   "dependencies": {
     "three": "^0.179.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "vite": "^7.1.3"
   }
 }
