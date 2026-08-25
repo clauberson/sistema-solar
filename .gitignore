@@ -4,3 +4,5 @@ dist/
 .DS_Store
 test-results/
 playwright-report/
+.claude/settings.json
+.claude/settings.local.json
