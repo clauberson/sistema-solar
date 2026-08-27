@@ -209,3 +209,14 @@ test('controles de reprodução permanecem disponíveis em telas pequenas', asyn
     await expect(page.locator(`#${id}`)).toBeVisible();
   }
 });
+
+test('atalho Escape alterna a visibilidade do HUD', async ({ page }) => {
+  const app = page.locator('#app');
+  await expect(app).not.toHaveClass(/hud-hidden/);
+
+  await page.keyboard.press('Escape');
+  await expect(app).toHaveClass(/hud-hidden/);
+
+  await page.keyboard.press('Escape');
+  await expect(app).not.toHaveClass(/hud-hidden/);
+});

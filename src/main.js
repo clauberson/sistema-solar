@@ -936,8 +936,7 @@ async function syncSelectedWithJpl() {
   const bodyAtRequest = focusedBody;
   const dateAtRequest = new Date(simDate);
   const wasRunning = running;
-  running = false;
-  pauseButton.textContent = 'Continuar';
+  setRunning(false);
   const requestController = new AbortController();
   jplRequestController = requestController;
   jplRequestContext = { body: bodyAtRequest, date: dateAtRequest };
@@ -972,8 +971,7 @@ async function syncSelectedWithJpl() {
       jplRequestController = null;
       jplRequestContext = null;
       if (!succeeded && wasRunning) {
-        running = true;
-        pauseButton.textContent = 'Pausar';
+        setRunning(true);
       }
       updateJplUi();
     }
@@ -983,8 +981,7 @@ async function syncSelectedWithJpl() {
 async function travelToSelectedEvent() {
   const event = HISTORICAL_EVENTS.find((item) => item.id === eventSelect.value);
   if (!event) return;
-  running = false;
-  pauseButton.textContent = 'Continuar';
+  setRunning(false);
   setSimulationDate(new Date(event.date));
   selectBody(event.focus);
   eventNote.textContent = event.note;
@@ -1057,6 +1054,10 @@ document.addEventListener('keydown', (event) => {
     case 'v':
       event.preventDefault();
       topViewButton.click();
+      break;
+    case 'escape':
+      event.preventDefault();
+      document.getElementById('app').classList.toggle('hud-hidden');
       break;
     default:
       break;
@@ -1192,8 +1193,7 @@ function animate() {
     if (year >= 1600 && year <= 2500) {
       simDate = next;
     } else {
-      running = false;
-      pauseButton.textContent = 'Continuar';
+      setRunning(false);
     }
   }
 
