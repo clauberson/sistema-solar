@@ -20,13 +20,14 @@
           <p class="eyebrow">THREE.JS · JPL HORIZONS · V3</p>
           <h1>Sistema Solar <span>V3</span></h1>
           <p class="subtitle">Planetas · luas · cinturão de asteroides · cometas · viagem no tempo</p>
+          <p class="shortcut-hint">Atalhos: Espaço pausa · ←/→ direção · N agora · V vista superior · Esc HUD</p>
         </div>
         <div class="top-actions" aria-label="Controles de reprodução">
-          <button id="reverseButton" type="button">◀ Retroceder</button>
-          <button id="pauseButton" type="button" class="primary">Pausar</button>
-          <button id="forwardButton" type="button">Avançar ▶</button>
-          <button id="nowButton" type="button">Agora</button>
-          <button id="topViewButton" type="button">Vista superior</button>
+          <button id="reverseButton" type="button" aria-keyshortcuts="ArrowLeft">◀ Retroceder</button>
+          <button id="pauseButton" type="button" class="primary" aria-keyshortcuts="Space">Pausar</button>
+          <button id="forwardButton" type="button" aria-keyshortcuts="ArrowRight">Avançar ▶</button>
+          <button id="nowButton" type="button" aria-keyshortcuts="N">Agora</button>
+          <button id="topViewButton" type="button" aria-keyshortcuts="V">Vista superior</button>
         </div>
       </header>
 
@@ -83,7 +84,7 @@
 
         <div class="jpl-box">
           <div class="jpl-head">
-            <div><span>JPL Horizons</span><strong id="jplStatus" data-state="idle">Fallback local</strong></div>
+            <div><span>JPL Horizons</span><strong id="jplStatus" data-state="idle" role="status">Fallback local</strong></div>
             <button id="jplSyncButton" type="button" disabled>Sincronizar selecionado</button>
           </div>
           <p id="jplText">Selecione um corpo suportado e sincronize a posição exata para a data atual.</p>

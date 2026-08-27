@@ -52,12 +52,14 @@ button, input, select { font: inherit; }
 h1 { margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: clamp(25px, 3vw, 42px); line-height: 1; letter-spacing: -0.04em; }
 h1 span { font-size: .48em; vertical-align: super; color: #be83ff; letter-spacing: .04em; }
 .subtitle { margin: 8px 0 0; max-width: 620px; color: rgba(244, 236, 255, 0.68); font-size: 13px; }
+.shortcut-hint { margin: 8px 0 0; color: rgba(244, 236, 255, 0.48); font-size: 10px; letter-spacing: .01em; }
 
 .top-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; max-width: 620px; }
-button, select, input[type="datetime-local"] { border: 1px solid rgba(230, 216, 255, 0.16); background: rgba(15, 10, 25, 0.78); color: #f7f3ff; border-radius: 10px; min-height: 40px; padding: 0 12px; backdrop-filter: blur(16px); transition: all 0.2s ease; }
+button, select, input[type="datetime-local"] { border: 1px solid rgba(230, 216, 255, 0.16); background: rgba(15, 10, 25, 0.78); color: #f7f3ff; border-radius: 10px; min-height: 40px; padding: 0 12px; backdrop-filter: blur(16px); transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.16s ease, box-shadow 0.2s ease; }
 button { cursor: pointer; }
 .top-actions button { border-radius: 99px; }
 button:hover { background: rgba(35, 22, 55, 0.90); transform: translateY(-1px); }
+button:active:not(:disabled) { transform: scale(.97); }
 button.primary { background: #7d3bd1; border-color: #a66eea; }
 button.primary:hover { background: #8f4dde; }
 button:disabled { opacity: .38; cursor: not-allowed; transform: none; }
@@ -137,7 +139,7 @@ button.wide { width: 100%; min-height: 36px; }
 
 @media (max-width: 980px) {
   .topbar { padding: 16px; gap: 12px; }
-  .subtitle { display: none; }
+  .subtitle, .shortcut-hint { display: none; }
   .top-actions { max-width: 58%; }
   .top-actions button { min-height: 36px; padding: 0 8px; font-size: 10px; }
   .control-panel { left: 14px; top: 86px; width: 292px; max-height: calc(100vh - 138px); padding: 12px; }
@@ -147,11 +149,11 @@ button.wide { width: 100%; min-height: 36px; }
 
 @media (max-width: 680px) {
   #app { min-height: 620px; }
-  .brand { max-width: 46%; }
+  .brand { max-width: 42%; }
   h1 { font-size: 23px; }
   .eyebrow { font-size: 8px; }
-  .top-actions { max-width: 54%; }
-  .top-actions #reverseButton, .top-actions #forwardButton, .top-actions #topViewButton { display: none; }
+  .top-actions { max-width: 58%; gap: 4px; }
+  .top-actions button { min-width: 0; padding: 0 6px; font-size: 9px; }
   .control-panel { top: 74px; width: min(236px, calc(100vw - 28px)); }
   .mode-switch { grid-template-columns: 1fr; }
   .time-steps { grid-template-columns: repeat(2, 1fr); }
@@ -166,12 +168,16 @@ button.wide { width: 100%; min-height: 36px; }
 
 @media (max-width: 480px) {
   .topbar { padding: 12px; }
-  .brand { max-width: 52%; }
-  .top-actions { max-width: 46%; }
-  .top-actions #nowButton { display: none; }
+  .brand { max-width: 39%; }
+  .top-actions { max-width: 61%; gap: 3px; }
+  .top-actions button { min-height: 34px; padding: 0 4px; font-size: 8px; }
   .control-panel { left: 10px; top: 68px; width: 205px; max-height: calc(100vh - 116px); }
   .field { margin-bottom: 11px; }
   .info-card { right: 10px; bottom: 28px; width: min(300px, calc(100vw - 20px)); }
   .info-card dl > div:nth-child(3) { display: none; }
   .legend { left: 10px; bottom: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }

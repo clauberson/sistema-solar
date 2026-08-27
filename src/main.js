@@ -599,6 +599,17 @@ function setSpeedFromSlider() {
   daysPerSecond = sliderToDaysPerSecond(Number(speedRange.value), MIN_CONTINUOUS_DAYS_PER_SECOND, MAX_CONTINUOUS_DAYS_PER_SECOND);
   speedValue.textContent = formatSpeed(daysPerSecond);
 }
+
+function setRunning(nextRunning) {
+  running = Boolean(nextRunning);
+  pauseButton.textContent = running ? 'Pausar' : 'Continuar';
+}
+
+function setDirection(nextDirection) {
+  direction = nextDirection;
+  setRunning(true);
+}
+
 setSpeedFromSlider();
 
 function toDateInputValue(date) {
@@ -980,20 +991,9 @@ async function travelToSelectedEvent() {
   if (focusedBody?.horizonsTarget) await syncSelectedWithJpl();
 }
 
-pauseButton.addEventListener('click', () => {
-  running = !running;
-  pauseButton.textContent = running ? 'Pausar' : 'Continuar';
-});
-reverseButton.addEventListener('click', () => {
-  direction = -1;
-  running = true;
-  pauseButton.textContent = 'Pausar';
-});
-forwardButton.addEventListener('click', () => {
-  direction = 1;
-  running = true;
-  pauseButton.textContent = 'Pausar';
-});
+pauseButton.addEventListener('click', () => setRunning(!running));
+reverseButton.addEventListener('click', () => setDirection(-1));
+forwardButton.addEventListener('click', () => setDirection(1));
 nowButton.addEventListener('click', () => setSimulationDate(new Date()));
 topViewButton.addEventListener('click', () => {
   focusedBody = null;
@@ -1028,6 +1028,39 @@ dateInput.addEventListener('change', () => {
   }
   const parsed = new Date(dateInput.value);
   if (!setSimulationDate(parsed)) dateInput.value = toDateInputValue(simDate);
+});
+
+function isInteractiveTarget(target) {
+  return target instanceof Element && Boolean(target.closest('button, input, select, textarea, [contenteditable="true"]'));
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || isInteractiveTarget(event.target)) return;
+
+  switch (event.key.toLowerCase()) {
+    case ' ':
+      event.preventDefault();
+      setRunning(!running);
+      break;
+    case 'arrowleft':
+      event.preventDefault();
+      setDirection(-1);
+      break;
+    case 'arrowright':
+      event.preventDefault();
+      setDirection(1);
+      break;
+    case 'n':
+      event.preventDefault();
+      nowButton.click();
+      break;
+    case 'v':
+      event.preventDefault();
+      topViewButton.click();
+      break;
+    default:
+      break;
+  }
 });
 gridToggle.addEventListener('change', () => {
   if (mode === 'scientific') return;
@@ -1134,23 +1167,19 @@ let runningBeforeContextLoss = false;
 renderer.domElement.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
   runningBeforeContextLoss = running;
-  running = false;
-  pauseButton.textContent = 'Continuar';
+  setRunning(false);
   console.warn('Contexto WebGL perdido; simulação pausada até a recuperação.');
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   resize();
-  if (runningBeforeContextLoss) {
-    running = true;
-    pauseButton.textContent = 'Pausar';
-  }
+  if (runningBeforeContextLoss) setRunning(true);
   console.info('Contexto WebGL restaurado.');
 });
 
 const clock = new THREE.Clock();
 setMode('visual');
 setSimulationDate(new Date(), { forceOrbits: true });
-if (prefersReducedMotion) pauseButton.textContent = 'Continuar';
+if (prefersReducedMotion) setRunning(false);
 if (HISTORICAL_EVENTS[0]) eventNote.textContent = HISTORICAL_EVENTS[0].note;
 
 function animate() {

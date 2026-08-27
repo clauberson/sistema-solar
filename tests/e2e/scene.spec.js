@@ -193,3 +193,19 @@ test('a simulação retoma após perda e restauração do contexto WebGL', async
   const frame = await describeFrame(page, await shootScene(page));
   expect(frame.colors).toBeGreaterThan(200);
 });
+
+test('atalhos de teclado controlam a reprodução fora de campos interativos', async ({ page }) => {
+  await page.keyboard.press('Space');
+  await expect(page.locator('#pauseButton')).toHaveText('Continuar');
+
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#pauseButton')).toHaveText('Pausar');
+});
+
+test('controles de reprodução permanecem disponíveis em telas pequenas', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+
+  for (const id of ['reverseButton', 'pauseButton', 'forwardButton', 'nowButton', 'topViewButton']) {
+    await expect(page.locator(`#${id}`)).toBeVisible();
+  }
+});

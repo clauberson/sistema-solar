@@ -36,11 +36,26 @@ const mime = {
 };
 
 function securityHeaders() {
-  return { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      "base-uri 'none'",
+      "connect-src 'self' https://ssd.jpl.nasa.gov",
+      "font-src 'self' https://fonts.gstatic.com",
+      "img-src 'self' data: blob:",
+      "object-src 'none'",
+      "script-src 'self'",
+      "style-src 'self' https://fonts.googleapis.com 'unsafe-inline'",
+      "frame-ancestors 'none'"
+    ].join('; '),
+    'Permissions-Policy': 'camera=(), geolocation=(), microphone=()'
+  };
 }
 
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders() });
+function sendJson(res, status, body, extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders(), ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -82,12 +97,14 @@ function evictExpiredBuckets(now) {
   return evicted;
 }
 
-function isRateLimited(identity) {
+function rateLimitRetryAfter(identity) {
   const now = Date.now();
   const bucket = rateLimitBuckets.get(identity);
   if (bucket && now - bucket.windowStart < RATE_LIMIT_WINDOW_MS) {
     bucket.count += 1;
-    return bucket.count > RATE_LIMIT_MAX_REQUESTS;
+    return bucket.count > RATE_LIMIT_MAX_REQUESTS
+      ? Math.max(1, Math.ceil((bucket.windowStart + RATE_LIMIT_WINDOW_MS - now) / 1000))
+      : 0;
   }
 
   if (!bucket && rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
@@ -97,12 +114,12 @@ function isRateLimited(identity) {
     if (evictExpiredBuckets(now) === 0) {
       // Table full of live buckets: refuse new identities rather than evict a
       // throttled one. Fails closed, so the cap cannot be bypassed.
-      return true;
+      return Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
     }
   }
 
   rateLimitBuckets.set(identity, { windowStart: now, count: 1 });
-  return false;
+  return 0;
 }
 
 function pruneCache() {
@@ -192,8 +209,11 @@ async function handleApi(req, res, url, clientIdentity) {
     sendJson(res, 405, { error: 'Método não permitido.' });
     return true;
   }
-  if (isRateLimited(clientIdentity)) {
-    sendJson(res, 429, { error: 'Muitas requisições. Aguarde antes de tentar novamente.' });
+  const retryAfterSeconds = rateLimitRetryAfter(clientIdentity);
+  if (retryAfterSeconds > 0) {
+    sendJson(res, 429, { error: 'Muitas requisições. Aguarde antes de tentar novamente.' }, {
+      'Retry-After': String(retryAfterSeconds)
+    });
     return true;
   }
   const target = url.searchParams.get('target');
