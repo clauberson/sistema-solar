@@ -1,67 +1,50 @@
-# Sistema Solar V3 — Three.js + JPL Horizons
+# Sistema Solar V3
 
-Simulador 3D do Sistema Solar com dois níveis complementares: uma experiência visual inspirada em uma malha gravitacional e um modo científico com coordenadas heliocêntricas eclípticas J2000.
+Simulador 3D em Three.js para explorar o Sol, os oito planetas, 12 luas, o cinturão de asteroides e os cometas Halley, Hale-Bopp e NEOWISE. A simulação inclui viagens a eventos históricos e consulta de efemérides do JPL Horizons sob demanda.
 
-## V3
+## Demonstração
 
-- Integração **NASA/JPL Horizons** sob demanda para o corpo selecionado.
-- Proxy Node no servidor para respeitar a política de CORS/fair use do JPL; o navegador não chama a API diretamente.
-- Fila de chamadas ao JPL: uma requisição por vez, intervalo mínimo e cache em memória.
-- Sol + 8 planetas.
-- Lua.
-- Luas galileanas de Júpiter: Io, Europa, Ganimedes e Calisto.
-- Luas principais de Saturno: Mimas, Encélado, Tétis, Dione, Reia, Titã e Jápeto.
-- Cinturão de asteroides procedural com 2.200 corpos visuais.
-- Cometas 1P/Halley, Hale-Bopp e NEOWISE, com fallback orbital aproximado e sincronização JPL sob demanda.
-- Modo **Viajar para uma data**, com eventos históricos predefinidos.
-- Evento de Grande Conjunção Júpiter–Saturno de 2020 incluído como preset.
-- Controle de data, velocidade, direção temporal, foco e camadas.
-- Modo visual: escala radial comprimida + malha gravitacional conceitual.
-- Modo científico: distâncias heliocêntricas lineares em UA e grade J2000.
+[![Assistir à demonstração em MP4. Saturno e suas luas no modo visual.](docs/media/demonstracao.jpg)](docs/media/demonstracao.mp4)
 
-## Como a integração JPL funciona
+Clique na miniatura para assistir ao vídeo de 29 segundos. A gravação mostra a navegação pela cena, o foco em Saturno e suas luas, a troca para o modo científico e a sincronização de Júpiter com o JPL na data da Grande Conjunção de 2020.
 
-A API SSD/Horizons não deve ser embutida diretamente no navegador. Por isso, `server.mjs` expõe `/api/horizons` no mesmo domínio da aplicação e consulta o endpoint oficial do JPL no servidor.
+## Executar localmente
 
-A sincronização é deliberadamente **sob demanda**: selecione um planeta, lua ou cometa e clique em **Sincronizar selecionado**. Para eventos históricos, o simulador viaja para a data, pausa e sincroniza automaticamente o corpo em foco.
-
-O vetor retornado é heliocêntrico, referência eclíptica J2000/ICRF, em UA e UA/dia. O simulador verifica a versão principal da resposta do Horizons antes de aceitar os dados.
-
-> As posições planetárias locais continuam disponíveis como fallback para animação contínua. As luas usam órbitas locais simplificadas entre sincronizações e têm sua separação visual ampliada no modo científico para permanecerem visíveis na escala do Sistema Solar.
-
-## Executar
-
-Requer Node.js 22.12+ — o piso vem do Vite 7 (`^20.19.0 || >=22.12.0`); os scripts `dev`/`start` também dependem de `--env-file-if-exists`, adicionado no 22.9.0.
+O projeto requer Node.js 22.12 ou superior e um navegador com WebGL 2. Na raiz do projeto, instale as dependências e inicie o servidor de desenvolvimento.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-O servidor V3 inicia normalmente em `http://localhost:5173` e incorpora o Vite em modo middleware, incluindo o proxy JPL.
+O comando inicia o Vite e o proxy do Horizons no mesmo servidor. Abra [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
-### Variáveis de ambiente
+O endereço padrão é definido por `HOST=127.0.0.1` e `PORT=5173`. Para personalizá-lo, crie um arquivo `.env` com base no [exemplo de configuração](.env.example).
 
-Veja `.env.example`. As principais são `PORT` (padrão `5173`) e `HOST` (padrão `127.0.0.1`; use `0.0.0.0` apenas se precisar expor o servidor na rede).
+## Explorar o simulador
 
-## Testes e validação
+- **Visual do vídeo** comprime as distâncias ao Sol e usa uma malha gravitacional conceitual.
+- **Científico** usa distâncias ao Sol em escala linear, em unidades astronômicas (UA), e uma grade na eclíptica J2000.
 
-```bash
-npm test        # testes unitários (Node test runner)
-npm run check   # verificação de sintaxe de todos os arquivos-fonte
-npm run build   # build de produção
-```
+Arraste a cena para girar a câmera, use a roda do mouse para aplicar zoom ou clique em **Vista superior** para voltar à visão geral. Use **Focar em** para acompanhar um corpo e ler suas coordenadas e a fonte dos dados. As opções **Luas**, **Asteroides** e **Cometas** ativam essas camadas.
 
-### Smoke test da cena 3D
+Ajuste **Data e hora local** (entre 1600 e 2500) e **Velocidade contínua**. Use **Pausar**, **Retroceder** e **Avançar** para controlar a passagem do tempo.
 
-```bash
-npx playwright install chromium   # uma vez
-npm run test:e2e
-```
+Selecione um evento como o pouso da Apollo 11 e clique em **Viajar para a data**. A cena pausa na data do evento e tenta sincronizar o corpo em foco.
 
-Sobe o build de produção e dirige um Chromium headless contra a cena real. Cobre: a cena renderizar de fato (e não um canvas vazio), o cinturão de asteroides desenhar 2.200 corpos distribuídos, seleção de corpo, modo científico, redimensionamento, avanço/pausa do tempo, o atalho Esc e o ciclo de perda/restauração do contexto WebGL.
+Pressione **Esc** para ocultar ou exibir a interface e os nomes na cena.
 
-O WebGL roda por SwiftShader (rasterização por software), então os quadros são bem mais lentos que em hardware real — os timeouts da suíte são dimensionados para isso e não refletem a performance da aplicação.
+## Efemérides do JPL Horizons
+
+Selecione um corpo compatível e clique em **Sincronizar selecionado** para consultar a posição na data da simulação. A sincronização requer acesso à internet no servidor. Se a consulta falhar, a cena continua usando o modelo local.
+
+O navegador chama `/api/horizons` no servidor da aplicação. O proxy envia uma consulta por vez ao JPL, aplica um intervalo mínimo, mantém um cache em memória e valida a versão principal da resposta. Os vetores heliocêntricos usam a eclíptica J2000 (ICRF), com posição em UA e velocidade em UA/dia. [Documentação da API Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html)
+
+### Limitações do modelo
+
+- A malha gravitacional é ilustrativa. Os raios dos corpos e as separações entre planetas e luas são ampliados na cena, enquanto o painel mostra as coordenadas antes da ampliação.
+- O cinturão de asteroides é gerado de forma procedural, com 2.200 pontos. Luas e cometas seguem órbitas simplificadas quando não há um vetor sincronizado para a data.
+- O modelo planetário local usa os elementos de menor erro nominal entre 1800 e 2050 e a tabela de longo alcance nas demais datas. O cálculo usa a data juliana em UTC como aproximação da data juliana em Tempo Dinâmico Baricêntrico (TDB). [Tabelas e erros nominais do JPL](https://ssd.jpl.nasa.gov/planets/approx_pos.html)
 
 ## Produção
 
@@ -70,28 +53,23 @@ npm run build
 npm start
 ```
 
-`npm start` serve o conteúdo de `dist/` e mantém `/api/horizons` disponível. O servidor aplica rate limiting por IP em `/api/horizons` (identidade baseada na conexão TCP direta — se for colocado atrás de um proxy reverso, ajuste essa lógica antes de confiar em cabeçalhos como `X-Forwarded-For`).
+O servidor entrega os arquivos de `dist/` e mantém `/api/horizons` disponível. O limite de requisições do proxy do Horizons é calculado pelo IP da conexão TCP. Atrás de um proxy reverso, as requisições encaminhadas compartilham o IP desse proxy.
 
-## Atalhos
+## Testes e validação
 
-- **Esc**: oculta/mostra a interface (HUD), útil para capturas de tela limpas da cena 3D.
+```bash
+npm run check                    # verifica a sintaxe dos scripts
+npm test                         # roda os testes unitários
+npx playwright install chromium  # instala o navegador de teste
+npm run test:e2e
+```
+
+O teste de ponta a ponta gera o build de produção e verifica a renderização da cena, o cinturão de asteroides, a seleção de corpos, os modos, o controle de tempo, o atalho **Esc**, o redimensionamento e a recuperação do WebGL. O Chromium headless usa SwiftShader para renderizar por software. No Linux, `npx playwright install --with-deps chromium` também instala as bibliotecas de sistema necessárias.
 
 ## Arquivos principais
 
-- `src/astronomy.js`: posições planetárias locais aproximadas baseadas nos elementos publicados pelo JPL.
-- `src/local-ephemeris.js`: fallback para satélites, cometas e cinturão de asteroides.
-- `src/horizons-client.js`: cliente same-origin do frontend.
-- `server.mjs`: proxy controlado para o JPL Horizons e servidor de produção/desenvolvimento.
-- `src/data.js`: corpos, IDs do Horizons e eventos históricos.
-- `src/sim-math.js`: funções puras de escala/velocidade/distância, testadas isoladamente.
-- `src/prng.js`: gerador pseudoaleatório determinístico compartilhado (estrelas e cinturão de asteroides).
-- `src/main.js`: cena Three.js e interação.
-
-## Limitações científicas intencionais
-
-- A malha gravitacional é conceitual e não é uma solução de Relatividade Geral.
-- Raios de planetas e luas são ampliados para visualização.
-- A separação visual das luas é ampliada localmente; o painel de dados mantém as coordenadas/dimensões físicas.
-- O cinturão de asteroides é procedural e estatístico, não uma renderização de milhares de efemérides individuais do Horizons.
-- Cometas e luas usam fallback aproximado durante animação contínua; a posição do corpo selecionado pode ser substituída por um vetor Horizons na data sincronizada.
-- O modelo planetário local converte a data diretamente para Data Juliana em UTC, sem aplicar a correção ΔT (UTC → Terrestrial Time, atualmente ~69s e historicamente variável). O erro é pequeno frente às demais aproximações do modelo, mas existe; a sincronização com o JPL Horizons não tem essa limitação.
+- Cena e interface em [src/main.js](src/main.js) e [src/hud.js](src/hud.js).
+- Corpos e eventos históricos em [src/data.js](src/data.js).
+- Posições locais em [src/astronomy.js](src/astronomy.js) e [src/local-ephemeris.js](src/local-ephemeris.js).
+- Escalas, velocidade e aleatoriedade determinística em [src/sim-math.js](src/sim-math.js) e [src/prng.js](src/prng.js).
+- Cliente e proxy do Horizons em [src/horizons-client.js](src/horizons-client.js) e [server.mjs](server.mjs).
