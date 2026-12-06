@@ -1,5 +1,7 @@
 # Sistema Solar V3
 
+**English overview:** An interactive browser-based 3D solar system simulator with time travel, local orbital models and optional JPL Horizons synchronization. See the demo below, or run `npm ci && npm run dev` to explore it locally.
+
 ![Node.js](https://img.shields.io/badge/Node.js-22.12%2B-339933?logo=node.js&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-179.1-000000?logo=three.js&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
@@ -90,3 +92,22 @@ O teste de ponta a ponta gera o build de produção e verifica a renderização 
 - [src/horizons-client.js](src/horizons-client.js) e [server.mjs](server.mjs) — integração com o JPL Horizons.
 - [src/sim-math.js](src/sim-math.js) e [src/prng.js](src/prng.js) — escalas, velocidade e geração determinística.
 - [tests/e2e/](tests/e2e/) — testes de ponta a ponta com Playwright.
+
+## Arquitetura em alto nível / Architecture overview
+
+```mermaid
+flowchart LR
+    A[Browser / HUD] --> B[Three.js scene]
+    A --> C[Simulation and local ephemerides]
+    C --> B
+    A --> D[Horizons client]
+    D --> E[Application server / cache]
+    E --> F[JPL Horizons API]
+    D --> C
+```
+
+A integração remota é opcional: a simulação mantém o modelo local como fallback. Consulte as limitações científicas descritas acima antes de usar os resultados para aplicações que exigem precisão astronômica.
+
+## Colaboração / Contributing
+
+Relate problemas com a data simulada, o corpo selecionado, o modo de visualização, o navegador e os passos de reprodução. Execute `npm run check`, `npm test` e, para mudanças de interface, `npm run test:e2e` antes de propor alterações. Consulte o licenciamento do repositório antes de redistribuir o código.
