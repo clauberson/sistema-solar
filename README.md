@@ -1,99 +1,101 @@
-# Sistema Solar V3
+# Solar System V3
 
-**English overview:** An interactive browser-based 3D solar system simulator with time travel, local orbital models and optional JPL Horizons synchronization. See the demo below, or run `npm ci && npm run dev` to explore it locally.
+**English** · [Português (Brasil)](README.pt-BR.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ![Node.js](https://img.shields.io/badge/Node.js-22.12%2B-339933?logo=node.js&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-179.1-000000?logo=three.js&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
-![Testes](https://img.shields.io/badge/Testes-Node.js%20%7C%20Playwright-45ba4b)
+![Tests](https://img.shields.io/badge/Tests-Node.js%20%7C%20Playwright-45ba4b)
 
-Um simulador interativo do Sistema Solar em 3D, criado com Three.js e executado no navegador. Explore o Sol, os oito planetas, 12 luas, o cinturão de asteroides e três cometas em modos visual e científico, viaje no tempo e sincronize posições com as efemérides do JPL Horizons.
+An interactive browser-based 3D solar system simulator built with Three.js. Explore the Sun, eight planets, 12 moons, the asteroid belt and three comets in visual and scientific modes, travel through time and synchronize positions with JPL Horizons ephemerides.
 
-## Recursos
+## Features
 
-- Visualização 3D navegável com zoom, rotação e foco em corpos celestes.
-- Escalas visual e científica, com distâncias em unidade astronômica no modo científico.
-- Controle de data, velocidade contínua e pausa da simulação.
-- Viagem rápida para eventos históricos, como o pouso da Apollo 11 e a Grande Conjunção de 2020.
-- Camadas configuráveis para luas, asteroides e cometas.
-- Consulta opcional ao JPL Horizons, com cache e fallback para o modelo local.
-- Interface adaptada para desktop e dispositivos móveis.
+- Navigable 3D visualization with zoom, rotation and focus on celestial bodies.
+- Visual and scientific scales, with distances in astronomical units in scientific mode.
+- Date controls, continuous time speed and pause.
+- Jump to historical events such as Apollo 11's landing and the Great Conjunction of 2020.
+- Configurable layers for moons, asteroids and comets.
+- Optional JPL Horizons queries, with caching and local model fallback.
+- Desktop and mobile interface.
 
-## Demonstração
+## Demo
 
-[![Assistir à demonstração em MP4. Saturno e suas luas no modo visual.](docs/media/demonstracao.jpg)](docs/media/demonstracao.mp4)
+[![Watch the MP4 demonstration: Saturn and its moons in visual mode.](docs/media/demonstracao.jpg)](docs/media/demonstracao.mp4)
 
-Clique na miniatura para assistir ao vídeo de 29 segundos. A gravação mostra a navegação pela cena, o foco em Saturno e suas luas, a troca para o modo científico e a sincronização de Júpiter com o JPL na data da Grande Conjunção de 2020.
+Click the thumbnail to watch the 29-second video. It shows scene navigation, focus on Saturn and its moons, switching to scientific mode and synchronizing Jupiter with JPL on the date of the Great Conjunction of 2020.
 
-## Executar localmente
+## Run locally
 
-O projeto requer Node.js 22.12 ou superior e um navegador com WebGL 2. Na raiz do projeto, instale as dependências e inicie o servidor de desenvolvimento.
+Requires Node.js 22.12 or later and a WebGL 2 browser. At the project root, install dependencies and start the development server.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-O comando inicia o servidor de desenvolvimento do Vite e o proxy do Horizons na mesma aplicação. Abra [http://127.0.0.1:5173](http://127.0.0.1:5173).
+This starts the Vite development server and Horizons proxy in the same application. Open [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
-O endereço padrão é definido por `HOST=127.0.0.1` e `PORT=5173`. Para personalizá-lo, crie um arquivo `.env` com base no [exemplo de configuração](.env.example).
+The default address is `HOST=127.0.0.1` and `PORT=5173`. To customize it, create an `.env` file based on the [configuration example](.env.example).
 
-## Explorar o simulador
+## Explore the simulator
 
-- **Visual** comprime as distâncias ao Sol e usa uma malha gravitacional conceitual.
-- **Científico** apresenta distâncias em escala linear, em unidades astronômicas (UA), e uma grade na eclíptica J2000.
+- **Visual** compresses distances from the Sun and uses a conceptual gravitational grid.
+- **Scientific** shows linear distances in astronomical units (AU), with a J2000 ecliptic grid.
 
-Arraste a cena para girar a câmera e use a roda do mouse para aplicar zoom. Clique em **Vista superior** para voltar à visão geral ou use **Focar em** para acompanhar um corpo, consultar suas coordenadas e identificar a fonte dos dados. As opções **Luas**, **Asteroides** e **Cometas** controlam as camadas correspondentes.
+Drag the scene to rotate the camera and use the mouse wheel to zoom. Click **Vista superior** (top view) to return to the overview or use **Focar em** (focus on) to follow a body, view coordinates and identify the data source. **Luas**, **Asteroides** and **Cometas** toggle the respective layers.
 
-Ajuste **Data e hora local** (entre 1600 e 2500) e **Velocidade contínua**. Use **Pausar**, **Retroceder** e **Avançar** para controlar a passagem do tempo.
+Adjust **Data e hora local** (local date and time, between 1600 and 2500) and **Velocidade contínua** (continuous speed). Use **Pausar**, **Retroceder** and **Avançar** to control time.
 
-Selecione um evento histórico e clique em **Viajar para a data**. A cena pausa na data do evento e tenta sincronizar o corpo em foco.
+Select a historical event and click **Viajar para a data** (travel to date). The scene pauses on the event date and attempts to synchronize the focused body.
 
-Pressione **Esc** para ocultar ou exibir a interface e os nomes na cena.
+Press **Esc** to hide or show the interface and scene labels.
 
-## Efemérides do JPL Horizons
+## JPL Horizons ephemerides
 
-Selecione um corpo compatível e clique em **Sincronizar selecionado** para consultar a posição na data da simulação. A sincronização requer acesso à internet no servidor. Se a consulta falhar, a cena continua usando o modelo local.
+Select a supported body and click **Sincronizar selecionado** to query its position on the simulation date. Synchronization requires server internet access. If the query fails, the scene continues with the local model.
 
-O navegador chama `/api/horizons` no servidor da aplicação. O proxy envia uma consulta por vez ao JPL, aplica um intervalo mínimo, mantém um cache em memória e valida a versão principal da resposta. Os vetores heliocêntricos usam a eclíptica J2000 (ICRF), com posição em UA e velocidade em UA/dia. [Documentação da API Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html)
+The browser calls `/api/horizons` on the application server. The proxy sends one query at a time to JPL, enforces a minimum interval, caches in memory and validates the response's major version. Heliocentric vectors use the J2000 ecliptic (ICRF), positions in AU and velocities in AU/day. [Horizons API documentation](https://ssd-api.jpl.nasa.gov/doc/horizons.html)
 
-### Limitações do modelo
+### Model limitations
 
-- A malha gravitacional é ilustrativa. Os raios dos corpos e as separações entre planetas e luas são ampliados na cena, enquanto o painel mostra as coordenadas antes da ampliação.
-- O cinturão de asteroides é gerado de forma procedural, com 2.200 pontos. Luas e cometas seguem órbitas simplificadas quando não há um vetor sincronizado para a data.
-- O modelo planetário local usa os elementos de menor erro nominal entre 1800 e 2050 e a tabela de longo alcance nas demais datas. O cálculo usa a data juliana em UTC como aproximação da data juliana em Tempo Dinâmico Baricêntrico (TDB). [Tabelas e erros nominais do JPL](https://ssd.jpl.nasa.gov/planets/approx_pos.html)
+- The gravitational grid is illustrative. Body radii and separations between planets and moons are enlarged in the scene, while the panel reports coordinates before enlargement.
+- The asteroid belt is procedurally generated with 2,200 points. Moons and comets follow simplified orbits when no synchronized vector is available for the date.
+- The local planetary model uses lower nominal-error elements from 1800 through 2050 and the long-range table on other dates. The calculation uses UTC Julian date as an approximation of Barycentric Dynamical Time (TDB) Julian date. [JPL tables and nominal errors](https://ssd.jpl.nasa.gov/planets/approx_pos.html)
 
-## Produção
+## Production
 
 ```bash
 npm run build
 npm start
 ```
 
-O servidor entrega os arquivos gerados em `dist/` e mantém o endpoint `/api/horizons` disponível. O limite de requisições do proxy é calculado pelo IP da conexão TCP. Atrás de um proxy reverso, as requisições encaminhadas podem compartilhar o IP desse proxy.
+The server serves generated files in `dist/` and keeps `/api/horizons` available. Proxy rate limiting uses the TCP connection IP. Behind a reverse proxy, forwarded requests may share that proxy's IP.
 
-## Testes e validação
+## Tests and validation
 
 ```bash
-npm run check                    # verifica a sintaxe dos scripts
-npm test                         # roda os testes unitários
-npx playwright install chromium  # instala o navegador de teste
+npm run check                    # check script syntax
+npm test                         # run unit tests
+npx playwright install chromium  # install the test browser
 npm run test:e2e
 ```
 
-O teste de ponta a ponta gera o build de produção e verifica a renderização da cena, o cinturão de asteroides, a seleção de corpos, os modos, o controle de tempo, o atalho **Esc**, o redimensionamento e a recuperação do WebGL. O Chromium headless usa SwiftShader para renderizar por software. No Linux, `npx playwright install --with-deps chromium` também instala as bibliotecas de sistema necessárias.
+The end-to-end test builds production files and checks scene rendering, the asteroid belt, body selection, modes, time controls, Esc, resizing and WebGL recovery. Headless Chromium uses SwiftShader software rendering. On Linux, `npx playwright install --with-deps chromium` also installs the necessary system libraries.
 
-## Estrutura do projeto
+## Project structure
 
-- [src/main.js](src/main.js) — cena 3D, animação e interação.
-- [src/hud.js](src/hud.js) — interface, controles e atalhos.
-- [src/data.js](src/data.js) — corpos celestes e eventos históricos.
-- [src/astronomy.js](src/astronomy.js) e [src/local-ephemeris.js](src/local-ephemeris.js) — cálculos e efemérides locais.
-- [src/horizons-client.js](src/horizons-client.js) e [server.mjs](server.mjs) — integração com o JPL Horizons.
-- [src/sim-math.js](src/sim-math.js) e [src/prng.js](src/prng.js) — escalas, velocidade e geração determinística.
-- [tests/e2e/](tests/e2e/) — testes de ponta a ponta com Playwright.
+- [src/main.js](src/main.js) — 3D scene, animation and interaction.
+- [src/hud.js](src/hud.js) — interface, controls and shortcuts.
+- [src/data.js](src/data.js) — celestial bodies and historical events.
+- [src/astronomy.js](src/astronomy.js) and [src/local-ephemeris.js](src/local-ephemeris.js) — calculations and local ephemerides.
+- [src/horizons-client.js](src/horizons-client.js) and [server.mjs](server.mjs) — JPL Horizons integration.
+- [src/sim-math.js](src/sim-math.js) and [src/prng.js](src/prng.js) — scales, speed and deterministic generation.
+- [tests/e2e/](tests/e2e/) — Playwright end-to-end tests.
 
-## Arquitetura em alto nível / Architecture overview
+## Architecture overview
 
 ```mermaid
 flowchart LR
@@ -106,8 +108,12 @@ flowchart LR
     D --> C
 ```
 
-A integração remota é opcional: a simulação mantém o modelo local como fallback. Consulte as limitações científicas descritas acima antes de usar os resultados para aplicações que exigem precisão astronômica.
+Remote integration is optional: the simulation keeps the local model as fallback. Review the scientific limitations above before using the results for applications requiring astronomical precision.
 
-## Colaboração / Contributing
+## Contributing
 
-Relate problemas com a data simulada, o corpo selecionado, o modo de visualização, o navegador e os passos de reprodução. Execute `npm run check`, `npm test` e, para mudanças de interface, `npm run test:e2e` antes de propor alterações. Consulte o licenciamento do repositório antes de redistribuir o código.
+Include simulated date, selected body, visualization mode, browser and reproduction steps in reports. Run `npm run check`, `npm test` and, for interface changes, `npm run test:e2e` before proposing changes.
+
+## License
+
+Original code and documentation are licensed under [MIT](LICENSE), subject to the exclusions and attributions in [NOTICE](NOTICE).
