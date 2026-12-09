@@ -1,0 +1,10 @@
+# Third-party notices and license scope
+
+The MIT license applies to original project source and documentation to the extent owned by the project author. Third-party materials retain their own terms.
+
+- npm dependencies are installed separately; see package.json and package-lock.json and the respective packages' license files. This project does not relicense them.
+- Inter and Space Grotesk are loaded from Google Fonts; their original SIL Open Font License terms remain applicable. System fonts and emoji glyphs are not relicensed.
+- NASA/JPL Horizons API and planetary element tables are external scientific sources referenced in the README and code. No ownership or relicensing of third-party data is asserted.
+- docs/media/demonstracao.jpg and docs/media/demonstracao.mp4 document the simulator. Third-party font or emoji rendering and any other embedded third-party material are not covered by the MIT grant; the media files are excluded from the grant pending confirmation of all embedded rights.
+
+The tracked tree and source references were inspected; no vendored font files or separately licensed third-party source files were identified. This is not a legal opinion or an exhaustive provenance audit.
