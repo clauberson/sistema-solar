@@ -2,6 +2,8 @@
 
 **English overview:** An interactive browser-based 3D solar system simulator with time travel, local orbital models and optional JPL Horizons synchronization. See the demo below, or run `npm ci && npm run dev` to explore it locally.
 
+**Demo ao vivo:** https://sistema-solar-ruddy.vercel.app
+
 ![Node.js](https://img.shields.io/badge/Node.js-22.12%2B-339933?logo=node.js&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-179.1-000000?logo=three.js&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
