@@ -72,6 +72,10 @@ npm start
 
 O servidor entrega os arquivos gerados em `dist/` e mantém o endpoint `/api/horizons` disponível. O limite de requisições do proxy é calculado pelo IP da conexão TCP. Atrás de um proxy reverso, as requisições encaminhadas podem compartilhar o IP desse proxy.
 
+### Vercel
+
+O repositório também pode ser importado na Vercel como projeto Vite (configuração em `vercel.json`, sem variáveis de ambiente): o build publica `dist/` como site estático e `api/horizons.js` assume o endpoint `/api/horizons` como function serverless, com a mesma validação e o mesmo formato de resposta do `server.mjs`. Nesse modo, o cache de 24 horas é o cache de CDN da Vercel — as consultas são alinhadas ao minuto, a mesma precisão do cache local — e o limite de requisições e o espaçamento das consultas ao JPL são por instância da function, ou seja, aproximados. O plano Hobby da Vercel é restrito a uso pessoal e não comercial.
+
 ## Testes e validação
 
 ```bash
