@@ -21,6 +21,7 @@ const files = [
   join(root, 'server.test.js'),
   join(root, 'playwright.config.js'),
   ...inDir('src'),
+  ...inDir('api'),
   ...inDir('scripts'),
   ...inDir('tests', 'e2e')
 ];
